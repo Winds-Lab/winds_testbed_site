@@ -533,14 +533,7 @@ setInterval(tick, 5000);
 /* Static snapshot: there is no console behind this page. */
 const STATIC_SNAPSHOT = true;
 async function staticRefuse(){
-  alert("This is a demonstration of the console.\n\nThe controls are disabled here. On the real system this button changes the the lamp or the reporting rate of a node over the mesh.");
+  alert("This is a demonstration of the console.\n\nThe controls are disabled here. On the real system this button changes the lamp or the reporting rate of a node over the mesh.");
   throw new Error("static snapshot");
 }
-addEventListener("DOMContentLoaded",()=>{
-  const b=document.createElement("div");
-  b.textContent="Demonstration — a working model of the console, running on recorded data. Controls are disabled.";
-  b.style.cssText="position:sticky;top:0;z-index:99;padding:6px 14px;font:500 12px/1.5 "
-    +"system-ui,sans-serif;text-align:center;background:#f6c98f;color:#3a2a14";
-  document.body.prepend(b);
-});
 </script>
