@@ -4,7 +4,7 @@ A deployable demonstration of the surface console for a 6TiSCH/RPL wireless
 sensor testbed, built at the **WiNDS Lab, IIT (ISM) Dhanbad** as a prototype
 for underground mine environment monitoring.
 
-**Live demo:** https://ORG.github.io/REPO/
+**Live demo:** https://winds-lab.github.io/winds_testbed_site/
 
 ## What this is
 
