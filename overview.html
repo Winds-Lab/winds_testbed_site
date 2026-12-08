@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map view — Mine Environment Monitoring</title>
+<script src="assets/icons.js"></script>
+<script src="assets/theme.js"></script>
+<script>
+(function(){
+ var q=new URLSearchParams(location.search).get("theme");
+ var t=(q==="dark"||q==="light")?q:localStorage.getItem("strata-theme");
+ document.documentElement.setAttribute("data-theme",
+   t || (matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"));})();
+</script>
+<link rel="stylesheet" href="assets/theme.css">
+<style>
+.verdict{padding:var(--g-md) var(--page-margin) var(--g-sm);max-width:1760px;margin:0 auto}
+.vline{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.vdot{width:12px;height:12px;border-radius:var(--r-full);flex:none;align-self:center}
+.vmain{font-family:"DM Sans";font-size:28px;font-weight:700;line-height:34px;
+  letter-spacing:-.25px;color:var(--on-surface)}
+.vsub{font-size:15px;color:var(--on-surface-variant);font-weight:500}
+.vmeta{margin-left:auto;display:flex;gap:18px;align-items:baseline;font-size:12px;
+  color:var(--on-surface-variant)}
+.vmeta b{color:var(--on-surface);font-family:"DM Mono";font-weight:500}
+.wrapband{padding:0 var(--page-margin);max-width:1760px;margin:0 auto}
+.alarmband{margin-bottom:var(--g-md)}
+
+.stage{position:relative;max-width:1760px;margin:0 auto;
+  padding:0 var(--page-margin) var(--g-md)}
+.mapcard{position:relative;overflow:hidden}
+#mapbox{position:relative;width:100%;height:min(66vh,760px);overflow:hidden;
+  cursor:grab;background:var(--surface-low)}
+#mapbox.drag{cursor:grabbing}
+#pan{position:absolute;transform-origin:0 0}
+#pan img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+#links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+
+.pin{position:absolute;transform:translate(-50%,-50%);cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:3px}
+.dot{width:15px;height:15px;border-radius:var(--r-full);background:var(--success);
+  border:2.5px solid var(--surface-lowest);box-shadow:0 0 0 1px var(--outline-variant);
+  transition:transform var(--t-state)}
+.pin:hover .dot{transform:scale(1.3)}
+.pin.s-stale .dot{background:var(--warning)}
+.pin.s-lost  .dot{background:var(--error)}
+.pin.s-root  .dot{background:var(--primary);width:19px;height:19px}
+.plabel{font-size:11px;font-weight:600;white-space:nowrap;color:var(--on-surface);
+  background:var(--surface-lowest);border:1px solid var(--outline-variant);
+  padding:1px 6px;border-radius:var(--r-sm);line-height:15px}
+.pin.alarm .plabel{background:var(--error-container);color:var(--on-error-container);
+  border-color:var(--error-container)}
+
+.floaters{position:absolute;left:var(--g-md);bottom:var(--g-md);right:var(--g-md);
+  display:flex;gap:var(--g-sm);flex-wrap:wrap;pointer-events:none}
+.ft{background:var(--surface-lowest);border:1px solid var(--outline-variant);
+  border-radius:var(--r-md);padding:8px 12px;min-width:118px}
+.ft .k{font-size:10.5px;letter-spacing:.4px;text-transform:uppercase;
+  color:var(--on-surface-variant);font-weight:600}
+.ft .v{font-family:"DM Mono";font-size:22px;font-weight:500;color:var(--on-surface);
+  line-height:28px;font-variant-numeric:tabular-nums}
+.ft .n{font-size:11px;color:var(--on-surface-variant)}
+.ft.bad .v{color:var(--error)} .ft.warn .v{color:var(--warning)}
+.zoom{position:absolute;right:var(--g-md);top:var(--g-md);display:flex;
+  flex-direction:column;gap:6px}
+
+.strip{max-width:1760px;margin:0 auto;padding:0 var(--page-margin) var(--g-xl);
+  display:grid;gap:var(--g-lg);
+  grid-template-columns:minmax(min(340px,100%),1.25fr) 2fr}
+@media(max-width:980px){.strip{grid-template-columns:1fr}}
+.rows{display:flex;flex-direction:column}
+.row2{display:flex;align-items:center;gap:10px;padding:7px 6px;
+  border-radius:var(--r);font-size:13px;border-bottom:1px solid var(--outline-variant)}
+.row2:last-child{border-bottom:0}
+.row2:hover{background:var(--surface-low)}
+.row2 .sd{width:9px;height:9px;border-radius:var(--r-full);flex:none;
+  background:var(--success)}
+.row2.s-stale .sd{background:var(--warning)} .row2.s-lost .sd{background:var(--error)}
+.row2.s-root .sd{background:var(--primary)}
+.row2 .nm{color:var(--on-surface);font-weight:600;flex:none;min-width:116px}
+.row2 .de{color:var(--on-surface-variant);font-size:12px;flex:1;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.row2 .mv{font-family:"DM Mono";font-size:12.5px;color:var(--on-surface);
+  font-variant-numeric:tabular-nums}
+.empty{color:var(--on-surface-variant);font-size:13px;padding:8px 4px}
+.legend{display:flex;gap:14px;font-size:11.5px;color:var(--on-surface-variant);
+  margin-top:8px;flex-wrap:wrap}
+.legend i{width:8px;height:8px;border-radius:var(--r-full);display:inline-block;
+  margin-right:5px;vertical-align:middle}
+</style>
+
+<nav class="appbar">
+  <a class="brand" href="index.html">
+    <span class="glyph" id="brandglyph"></span>
+    <span><b>Mine Environment Monitoring</b><span>Map view</span></span>
+  </a>
+  <div class="tabs">
+    <a class="tab" href="index.html">Dashboard &amp; controls</a>
+    <a class="tab on" href="overview.html">Map view</a>
+    <a class="tab" href="kiosk.html">Kiosk</a>
+  </div>
+  <div class="navright">
+    <span class="body-sm muted">read-only — controls are on the dashboard</span>
+    <button class="btn-icon" id="themebtn" onclick="toggleTheme()"></button>
+  </div>
+</nav>
+
+<div class="verdict">
+  <div class="vline">
+    <span class="vdot" id="vdot" style="background:var(--on-surface-variant)"></span>
+    <span class="vmain" id="vmain">Connecting…</span>
+    <span class="vsub" id="vsub"></span>
+    <span class="vmeta">
+      <span>depth <b id="mdepth">–</b></span>
+      <span>uptime <b id="muptime">–</b></span>
+      <span class="mono" id="mclock">--:--:--</span>
+    </span>
+  </div>
+</div>
+
+<div class="wrapband"><div class="ticker alarmband" id="alarmband" style="display:none"></div></div>
+
+<div class="stage">
+  <div class="card mapcard">
+    <div id="mapbox">
+      <div id="pan">
+        <img id="mapimg" src="" id="mapimg" alt="">
+        <svg id="links" preserveAspectRatio="none"></svg>
+      </div>
+    </div>
+    <div class="zoom">
+      <button class="btn-icon" onclick="zoom(1.45)" id="zi"></button>
+      <button class="btn-icon" onclick="zoom(1/1.45)" id="zo"></button>
+      <button class="btn-icon" onclick="fit()" id="zf" title="Fit"></button>
+    </div>
+    <div class="floaters" id="floaters"></div>
+  </div>
+</div>
+
+<div class="strip">
+  <div class="card panel-pad">
+    <h2 class="title-md" style="margin:0 0 2px">Stations</h2>
+    <p class="body-sm muted" style="margin:0 0 8px">Sorted by what needs attention, not by name.</p>
+    <div class="rows" id="stations"></div>
+    <div class="legend">
+      <span><i style="background:var(--violet)"></i>root</span>
+      <span><i style="background:var(--success)"></i>reporting</span>
+      <span><i style="background:var(--warning)"></i>late</span>
+      <span><i style="background:var(--error)"></i>silent</span>
+    </div>
+  </div>
+  <div class="card panel-pad">
+    <h2 class="title-md" style="margin:0 0 2px">Network delivery</h2>
+    <p class="body-sm muted" style="margin:0 0 8px" id="trendhint">Collected since this page was opened — the
+      console keeps per-node history, not a network-wide one.</p>
+    <div id="trend"></div>
+  </div>
+</div>
+
+<script>
+
+
+/* ── pan / zoom ─────────────────────────────────────────────────────── */
+let sc=1, tx=0, ty=0, dragging=false, lx=0, ly=0, fitted=false;
+const pan = document.getElementById("pan");
+const box = document.getElementById("mapbox");
+const img = document.getElementById("mapimg");
+
+/* Lay #pan out at the map's own aspect ratio, centred in the container. */
+function layout(){
+  const r = box.getBoundingClientRect();
+  const iw = img.naturalWidth || 1600, ih = img.naturalHeight || 1400;
+  const k = Math.min(r.width / iw, r.height / ih);
+  const w = iw * k, h = ih * k;
+  pan.style.width = w + "px"; pan.style.height = h + "px";
+  pan.style.left = ((r.width - w) / 2) + "px";
+  pan.style.top  = ((r.height - h) / 2) + "px";
+}
+/*
+ * Keep the map covering the card.
+ *
+ * Panning or zooming towards one corner can otherwise drag the image out of
+ * frame and leave a blank band, which reads as a broken page rather than as
+ * the edge of the map.
+ */
+function clamp(){
+  const r = box.getBoundingClientRect();
+  const pl = parseFloat(pan.style.left) || 0, pt = parseFloat(pan.style.top) || 0;
+  const w = (parseFloat(pan.style.width) || 0) * sc;
+  const h = (parseFloat(pan.style.height) || 0) * sc;
+  if(w >= r.width)  tx = Math.min(-pl, Math.max(r.width  - pl - w, tx));
+  else              tx = (r.width - w) / 2 - pl;
+  if(h >= r.height) ty = Math.min(-pt, Math.max(r.height - pt - h, ty));
+  else              ty = (r.height - h) / 2 - pt;
+}
+function apply(){
+  clamp();
+  pan.style.transform = `translate(${tx}px,${ty}px) scale(${sc})`;
+}
+
+/*
+ * Open on the stations, not on the whole district.
+ *
+ * The campus map covers far more ground than the deployment, so an unzoomed
+ * view wastes most of the frame on empty fields. Fit to the bounding box of
+ * the placed stations with a margin, once, on first data.
+ */
+function fitStations(nodes){
+  const p = nodes.filter(n => n.x != null && n.y != null);
+  if(p.length < 2) return;
+  const r = box.getBoundingClientRect();
+  const pw = parseFloat(pan.style.width), ph = parseFloat(pan.style.height);
+  if(!pw || !ph) return;
+  const xs = p.map(n => n.x), ys = p.map(n => n.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const m = 0.14;                                  /* breathing room */
+  const bw = Math.max(0.04, (x1 - x0) + m * 2) * pw;
+  const bh = Math.max(0.04, (y1 - y0) + m * 2) * ph;
+  sc = Math.max(1, Math.min(6, Math.min(r.width / bw, r.height / bh)));
+  const cx = ((x0 + x1) / 2) * pw, cy = ((y0 + y1) / 2) * ph;
+  tx = r.width / 2 - cx * sc + (r.width - pw) / 2 * 0;
+  ty = r.height / 2 - cy * sc;
+  tx = r.width / 2 - cx * sc;
+  apply();
+}
+function zoom(f){
+  const r = box.getBoundingClientRect(), cx = r.width/2, cy = r.height/2;
+  const ns = Math.max(1, Math.min(9, sc*f));
+  tx = cx - (cx-tx)*(ns/sc); ty = cy - (cy-ty)*(ns/sc); sc = ns; apply();
+}
+function fit(){ sc=1; tx=0; ty=0; layout(); apply(); }
+img.addEventListener("load", () => { layout(); apply(); });
+addEventListener("resize", () => { layout(); apply(); });
+box.addEventListener("pointerdown",e=>{dragging=true;lx=e.clientX;ly=e.clientY;
+  box.classList.add("drag");box.setPointerCapture(e.pointerId)});
+box.addEventListener("pointermove",e=>{if(!dragging)return;
+  tx+=e.clientX-lx; ty+=e.clientY-ly; lx=e.clientX; ly=e.clientY; apply()});
+box.addEventListener("pointerup",e=>{dragging=false;box.classList.remove("drag")});
+box.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?1.14:1/1.14)},
+  {passive:false});
+
+/* ── the verdict sentence ───────────────────────────────────────────── */
+function verdict(s){
+  const cl = s.nodes.filter(n=>n.status!=="root");
+  const ok = cl.filter(n=>n.status==="ok");
+  const down = cl.filter(n=>n.status==="lost");
+  const late = cl.filter(n=>n.status==="stale");
+  const alarmed = s.nodes.filter(n=>n.alarms.length);
+
+  /* The headline must never claim more than is true: the count always comes
+     from how many are actually reporting, and the subtitle names the most
+     urgent problem rather than the first one tested. */
+  let tone = "ok";
+  let main = ok.length === cl.length
+      ? (alarmed.length ? `All ${cl.length} stations reporting`
+                        : `All ${cl.length} stations healthy`)
+      : `${ok.length} of ${cl.length} stations reporting`;
+  let sub = "";
+
+  if(!s.serial_ok){
+    tone = "bad"; main = "No link to the surface station";
+    sub = "the console cannot reach the root over serial";
+  } else if(down.length){
+    tone = "bad";
+    sub = down.map(n => `${n.name} silent ${fmtAge(n.age)}`).slice(0, 2).join(" · ")
+        + (down.length > 2 ? ` · +${down.length - 2} more` : "");
+  } else if(late.length){
+    tone = "warn";
+    sub = late.map(n => `${n.name} late`).join(" · ")
+        + (alarmed.length ? ` · ${alarmed.length} with an alarm` : "");
+  } else if(alarmed.length){
+    tone = "warn";
+    sub = `${alarmed.length} with an active alarm`;
+  } else {
+    const d = s.nodes.map(n => n.delivery).filter(x => x && x.pct != null);
+    const avg = d.length ? d.reduce((a, x) => a + x.pct, 0) / d.length : null;
+    sub = avg != null ? `${avg.toFixed(1)}% delivery` : "";
+  }
+  const col = tone==="bad"?"var(--error)":tone==="warn"?"var(--warning)":"var(--success)";
+  document.getElementById("vdot").style.background=col;
+  document.getElementById("vmain").textContent=main;
+  document.getElementById("vsub").textContent=sub;
+
+  const band=document.getElementById("alarmband");
+  if(alarmed.length){
+    band.style.display="";
+    band.innerHTML="⚠ "+alarmed.map(n=>
+      `<b>${esc(n.name)}</b> — ${n.alarms.map(esc).join(", ")}`).join(" &nbsp;·&nbsp; ");
+  } else band.style.display="none";
+}
+
+/* ── map: pins plus the routing tree drawn on the site itself ───────── */
+function drawMap(s){
+  const placed = s.nodes.filter(n=>n.x!=null&&n.y!=null);
+  const by = {}; placed.forEach(n=>by[n.addr]=n);
+
+  // Parent links first, so pins sit on top of them.
+  const svg = document.getElementById("links");
+  svg.innerHTML = placed.map(n=>{
+    const p = n.parent && by[n.parent];
+    if(!p) return "";
+    const faded = n.status!=="ok";
+    return `<line x1="${n.x*100}%" y1="${n.y*100}%" x2="${p.x*100}%" y2="${p.y*100}%"
+      stroke="${faded?"var(--outline)":"var(--primary)"}" stroke-width="${faded?1.2:2}"
+      ${faded?'stroke-dasharray="4 4"':""} stroke-linecap="round"/>`;
+  }).join("");
+
+  document.querySelectorAll(".pin").forEach(e=>e.remove());
+  placed.forEach(n=>{
+    const el = document.createElement("a");
+    el.className = `pin s-${n.status}${n.alarms.length?" alarm":""}`;
+    el.style.left = (n.x*100)+"%"; el.style.top = (n.y*100)+"%";
+    el.href = n.status==="root" ? "#" : `diagnostics.html?node=${n.handle}`;
+    el.title = `${n.name} — ${n.location}`;
+    el.innerHTML = `<span class="dot"></span><span class="plabel">${esc(n.name)}</span>`;
+    pan.appendChild(el);
+  });
+}
+
+/* ── floating stats ─────────────────────────────────────────────────── */
+function floaters(s){
+  const cl = s.nodes.filter(n=>n.status!=="root");
+  const d = s.nodes.map(n=>n.delivery).filter(x=>x&&x.pct!=null);
+  const avg = d.length ? d.reduce((a,x)=>a+x.pct,0)/d.length : null;
+  const alarms = s.nodes.reduce((a,n)=>a+n.alarms.length,0);
+  const faults = s.nodes.reduce((a,n)=>
+    a+Object.values(n.readings).filter(r=>!r.valid).length,0);
+  const qcap = s.queue_capacity || 16;
+  const busiest = Math.max(0,...s.nodes.map(n=>{
+    const q=n.readings.queue; return q&&q.valid?+q.raw:0;}));
+
+  const tiles=[
+    ["Stations", `${cl.filter(n=>n.status==="ok").length}/${cl.length}`,
+      "reporting now", ""],
+    ["Delivery", avg!=null?avg.toFixed(1)+"%":"—",
+      d.length?`over ${fmtAge(s.pdr_window)}`:"no data",
+      avg!=null&&avg<90?"warn":""],
+    ["Alarms", alarms, alarms?"threshold exceeded":"all nominal", alarms?"bad":""],
+    ["Sensor faults", faults, faults?"not readable":"all responding",
+      faults?"warn":""],
+    ["Busiest queue", `${busiest}/${qcap}`,
+      busiest>=qcap*0.6?"congested":"headroom", busiest>=qcap*0.6?"warn":""],
+  ];
+  document.getElementById("floaters").innerHTML = tiles.map(([k,v,n,c])=>
+    `<div class="ft ${c}"><div class="k">${k}</div><div class="v">${v}</div>
+     <div class="n">${esc(n)}</div></div>`).join("");
+}
+
+/* ── station list, ordered by urgency ───────────────────────────────── */
+const RANK={lost:0,stale:1,ok:2,root:3};
+function stations(s){
+  const rows = s.nodes.slice().sort((a,b)=>{
+    const r=(RANK[a.status]??9)-(RANK[b.status]??9); if(r) return r;
+    if(a.alarms.length!==b.alarms.length) return b.alarms.length-a.alarms.length;
+    return (a.depth??99)-(b.depth??99);
+  });
+  document.getElementById("stations").innerHTML = rows.map(n=>{
+    const dl=n.delivery, pct=dl&&dl.pct!=null?dl.pct.toFixed(0)+"%":"—";
+    let detail;
+    if(n.status==="root") detail="surface station";
+    else if(n.status==="lost") detail=`silent for ${fmtAge(n.age)}`;
+    else if(n.alarms.length) detail=n.alarms.join(" · ");
+    else detail=`${n.location} · hop ${n.depth??"–"}`;
+    return `<a class="row2 s-${n.status}" href="${
+      n.status==="root"?"#":`diagnostics.html?node=${n.handle}`}">
+      <span class="sd"></span><span class="nm">${esc(n.name)}</span>
+      <span class="de">${esc(detail)}</span>
+      <span class="mv">${n.status==="root"?"":pct}</span></a>`;
+  }).join("");
+}
+
+/* ── delivery over time ──────────────────────────────────────────────
+   The console stores per-node history but nothing network-wide, so this
+   accumulates while the page is open and says so, rather than implying
+   it has data it does not. */
+const series=[];
+function trend(s){
+  const d=s.nodes.map(n=>n.delivery).filter(x=>x&&x.pct!=null);
+  if(d.length) series.push({t:s.now, v:d.reduce((a,x)=>a+x.pct,0)/d.length});
+  if(series.length>720) series.shift();
+  const el=document.getElementById("trend");
+  if(series.length<3){ el.innerHTML='<div class="empty">Collecting…</div>'; return; }
+  const W=700,H=132,P=26;
+  const lo=Math.max(0,Math.min(...series.map(p=>p.v))-4), hi=100;
+  const X=i=>P+(i/(series.length-1))*(W-P-6);
+  const Y=v=>8+(1-(v-lo)/(hi-lo))*(H-8-20);
+  const line=series.map((p,i)=>`${X(i).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ");
+  const last=series[series.length-1];
+  let grid="";
+  for(const v of [100,(100+lo)/2,lo]){
+    grid+=`<line x1="${P}" x2="${W-6}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--outline-variant)"/>
+      <text x="${P-5}" y="${Y(v)+3.5}" text-anchor="end" font-size="9"
+        fill="var(--on-surface-variant)">${v.toFixed(0)}%</text>`;
+  }
+  el.innerHTML=`<svg class="spark" viewBox="0 0 ${W} ${H}" width="100%">
+    ${grid}
+    <polyline points="${P},${Y(lo)} ${line} ${X(series.length-1).toFixed(1)},${Y(lo)}"
+      fill="var(--primary)" opacity=".07"/>
+    <polyline points="${line}" fill="none" stroke="var(--primary)" stroke-width="2"
+      stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${X(series.length-1).toFixed(1)}" cy="${Y(last.v).toFixed(1)}" r="3.5"
+      fill="var(--primary)" stroke="#fff" stroke-width="2"/>
+    <text x="${W-6}" y="${H-5}" text-anchor="end" font-size="9" fill="var(--on-surface-variant)">
+      ${fmtAge(s.now-series[0].t)} of history</text>
+  </svg>`;
+}
+
+/* ── poll ───────────────────────────────────────────────────────────── */
+async function tick(){
+  try{
+    const s = await (await fetch("api/state.json")).json();
+    verdict(s); layout(); drawMap(s); floaters(s); stations(s); trend(s);
+    if(!fitted && img.naturalWidth){ fitted = true; fitStations(s.nodes); }
+    document.getElementById("mdepth").textContent = s.max_depth;
+    document.getElementById("muptime").textContent = fmtAge(s.uptime);
+    document.getElementById("mclock").textContent =
+      new Date(s.now*1000).toTimeString().slice(0,8);
+  }catch(e){
+    document.getElementById("vmain").textContent = "Console unreachable";
+    document.getElementById("vdot").style.background = "var(--error)";
+  }
+}
+document.getElementById("brandglyph").innerHTML=icon("sensors",17);
+document.getElementById("zi").innerHTML=icon("add",17);
+document.getElementById("zo").innerHTML=icon("remove",17);
+document.getElementById("zf").innerHTML=icon("fit_screen",17);
+function setMapSource(){
+  const want = currentTheme()==="dark" ? "map-dark.svg" : "map.svg";
+  if(!img.src.endsWith(want)) img.src = want;
+}
+document.addEventListener("themechange", setMapSource);
+setMapSource();
+tick(); setInterval(tick, 3000);
+</script>
+
+<script>
+/* Static snapshot: there is no console behind this page. */
+const STATIC_SNAPSHOT = true;
+async function staticRefuse(){
+  alert("This is a demonstration of the console.\n\nThe controls are disabled here. On the real system this button changes the the lamp or the reporting rate of a node over the mesh.");
+  throw new Error("static snapshot");
+}
+addEventListener("DOMContentLoaded",()=>{
+  const b=document.createElement("div");
+  b.textContent="Demonstration — a working model of the console, running on recorded data. Controls are disabled.";
+  b.style.cssText="position:sticky;top:0;z-index:99;padding:6px 14px;font:500 12px/1.5 "
+    +"system-ui,sans-serif;text-align:center;background:#f6c98f;color:#3a2a14";
+  document.body.prepend(b);
+});
+</script>

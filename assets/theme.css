@@ -1,0 +1,245 @@
+/*
+ * StrataControl — the design system from the UI redesign, as plain CSS.
+ *
+ * Written as custom properties rather than Tailwind so the console keeps
+ * working with no build step and no 400 kB runtime compiler: these pages
+ * replace their whole contents every two seconds, and a JIT that re-scans the
+ * DOM on every mutation is the wrong thing to put behind a 24/7 wall display.
+ * Every token below is taken verbatim from the design system document.
+ *
+ * Light and dark are both first-class. The theme is chosen by
+ * [data-theme] on <html>, set by theme.js, falling back to the OS preference.
+ */
+@import url("fonts.css");
+
+:root,
+html[data-theme="light"] {
+  --primary:#005C55; --on-primary:#FFFFFF;
+  --primary-container:#0F766E; --on-primary-container:#A3FAEF;
+  --secondary:#466460; --on-secondary:#FFFFFF;
+  --secondary-container:#C5E6E1; --on-secondary-container:#4A6864;
+  --tertiary:#A6002F; --on-tertiary:#FFFFFF;
+  --tertiary-container:#D2093F; --on-tertiary-container:#FFE4E4;
+  --error:#BA1A1A; --on-error:#FFFFFF;
+  --error-container:#FFDAD6; --on-error-container:#93000A;
+  --background:#F8F9FF; --on-background:#0B1C30;
+  --surface:#F8F9FF; --surface-dim:#CBDBF5; --surface-bright:#F8F9FF;
+  --surface-lowest:#FFFFFF; --surface-low:#EFF4FF; --surface-c:#E5EEFF;
+  --surface-high:#DCE9FF; --surface-highest:#D3E4FE;
+  --on-surface:#0B1C30; --surface-variant:#D9E5E2; --on-surface-variant:#3E4947;
+  --outline:#6E7977; --outline-variant:#BDC9C6;
+  --inverse-surface:#213145; --inverse-on-surface:#EAF1FF; --inverse-primary:#80D5CB;
+  --map-ink:#0B1C30;
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --primary:#80D5CB; --on-primary:#003733;
+  --primary-container:#0F766E; --on-primary-container:#A3FAEF;
+  --secondary:#ACCDC8; --on-secondary:#173532;
+  --secondary-container:#304E4B; --on-secondary-container:#9EBFBA;
+  --tertiary:#FFB3B6; --on-tertiary:#68001A;
+  --tertiary-container:#D2093F; --on-tertiary-container:#FFE4E4;
+  --error:#FFB4AB; --on-error:#690005;
+  --error-container:#93000A; --on-error-container:#FFDAD6;
+  --background:#031427; --on-background:#D3E4FE;
+  --surface:#031427; --surface-dim:#031427; --surface-bright:#2A3A4F;
+  --surface-lowest:#000F21; --surface-low:#0B1C30; --surface-c:#102034;
+  --surface-high:#1B2B3F; --surface-highest:#26364A;
+  --on-surface:#D3E4FE; --surface-variant:#3E4947; --on-surface-variant:#BDC9C6;
+  --outline:#889391; --outline-variant:#3E4947;
+  --inverse-surface:#D3E4FE; --inverse-on-surface:#213145; --inverse-primary:#006A63;
+  --map-ink:#D3E4FE;
+  color-scheme: dark;
+}
+
+/* Status roles are fixed across both themes: they carry operational meaning
+   and must not drift with the surface. */
+:root {
+  --success:#15803D; --on-success:#FFFFFF;
+  --success-container:#DCFCE7; --on-success-container:#14532D;
+  --warning:#B45309; --on-warning:#FFFFFF;
+  --warning-container:#FEF3C7; --on-warning-container:#78350F;
+
+  --r-sm:4px; --r:6px; --r-md:8px; --r-lg:12px; --r-full:9999px;
+  --g-xs:4px; --g-sm:8px; --g-md:12px; --g-lg:16px; --g-xl:24px;
+  --section:24px; --page-margin:20px;
+
+  --t-state:100ms ease-out;
+  --t-enter:200ms cubic-bezier(.2,0,0,1);
+  --t-exit:140ms cubic-bezier(.3,0,1,1);
+}
+html[data-theme="dark"] {
+  /* The light status containers are unreadable on a dark surface; these are
+     the same hues stepped for it. The foreground roles are unchanged. */
+  --success-container:#13331F; --on-success-container:#9FE8B8;
+  --warning-container:#3A2A0C; --on-warning-container:#F5CE7A;
+}
+
+/* ───────────────────────────── base ───────────────────────────── */
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--background);color:var(--on-background);
+  font-family:"Hanken Grotesk",ui-sans-serif,system-ui,sans-serif;
+  font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;
+}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit}
+
+/* ─────────────────────────── typography ───────────────────────── */
+.display-md{font-family:"DM Sans";font-size:36px;font-weight:700;line-height:42px;letter-spacing:-.5px}
+.headline-lg{font-family:"DM Sans";font-size:24px;font-weight:600;line-height:30px;letter-spacing:-.25px}
+.headline-md{font-family:"DM Sans";font-size:18px;font-weight:600;line-height:24px;letter-spacing:-.1px}
+.title-md{font-family:"DM Sans";font-size:15px;font-weight:600;line-height:20px}
+.body-md{font-size:14px;line-height:20px}
+.body-sm{font-size:12px;line-height:16px}
+.label-lg{font-size:13px;font-weight:600;line-height:18px;letter-spacing:.1px}
+.label-sm{font-size:11px;font-weight:600;line-height:14px;letter-spacing:.4px;
+  text-transform:uppercase}
+.mono-lg{font-family:"DM Mono";font-size:20px;font-weight:500;line-height:26px;
+  letter-spacing:-.2px;font-variant-numeric:tabular-nums}
+.mono-md{font-family:"DM Mono";font-size:13px;font-weight:500;line-height:18px;
+  font-variant-numeric:tabular-nums}
+.mono-sm{font-family:"DM Mono";font-size:11px;font-weight:400;line-height:14px;
+  letter-spacing:.2px;font-variant-numeric:tabular-nums}
+.mono{font-family:"DM Mono";font-variant-numeric:tabular-nums}
+@media(max-width:720px){ .display-md{font-size:28px;line-height:34px;letter-spacing:-.25px} }
+
+.muted{color:var(--on-surface-variant)}
+.ic{display:inline-block;vertical-align:-.15em;flex:none}
+
+/* ──────────────────────────── surfaces ────────────────────────── */
+/* Tonal layering with 1px hairlines, not drop shadows. */
+.card{background:var(--surface-lowest);border:1px solid var(--outline-variant);
+  border-radius:var(--r-md)}
+.card-low{background:var(--surface-low);border:1px solid var(--outline-variant);
+  border-radius:var(--r-md)}
+.panel-pad{padding:var(--g-lg)}
+.hair{border-color:var(--outline-variant)}
+
+/* ───────────────────────── top navigation ─────────────────────── */
+.appbar{display:flex;align-items:center;gap:var(--g-md);
+  padding:10px var(--page-margin);background:var(--surface-lowest);
+  border-bottom:1px solid var(--outline-variant);position:sticky;top:0;z-index:30}
+.brand{display:flex;align-items:center;gap:var(--g-sm);margin-right:var(--g-sm)}
+.brand .glyph{width:28px;height:28px;border-radius:var(--r);flex:none;
+  background:var(--primary);color:var(--on-primary);
+  display:grid;place-items:center}
+.brand b{font-family:"DM Sans";font-size:15px;font-weight:600;letter-spacing:-.1px;
+  color:var(--on-surface);display:block;line-height:17px}
+.brand span{font-size:11px;color:var(--on-surface-variant);display:block}
+
+.tabs{display:flex;gap:2px;align-items:center;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;
+  border-radius:var(--r);font-size:13px;font-weight:600;white-space:nowrap;
+  color:var(--on-surface-variant);transition:background var(--t-state),color var(--t-state)}
+.tab:hover{background:var(--surface-c);color:var(--on-surface)}
+.tab.on{background:var(--primary);color:var(--on-primary)}
+.tabdiv{width:1px;align-self:stretch;margin:4px 6px;background:var(--outline-variant);flex:none}
+.tab.ext{color:var(--primary)}
+.tab.ext:hover{background:var(--surface-c)}
+html[data-theme="dark"] .tab.on{background:var(--primary);color:var(--on-primary)}
+
+.navright{margin-left:auto;display:flex;align-items:center;gap:var(--g-sm)}
+
+/* ───────────────────────────── chips ──────────────────────────── */
+.pill{display:inline-flex;align-items:center;gap:5px;border-radius:var(--r-sm);
+  padding:3px 8px;font-size:11px;font-weight:600;letter-spacing:.3px;
+  text-transform:uppercase;white-space:nowrap}
+.pill .dot{width:6px;height:6px;border-radius:var(--r-full);background:currentColor}
+.p-ok   {background:var(--success-container);color:var(--on-success-container)}
+.p-warn {background:var(--warning-container);color:var(--on-warning-container)}
+.p-err  {background:var(--error-container);color:var(--on-error-container)}
+.p-info {background:var(--secondary-container);color:var(--on-secondary-container)}
+.p-root {background:var(--primary-container);color:var(--on-primary-container)}
+
+.tagid{font-family:"DM Mono";font-size:11px;letter-spacing:.2px;
+  background:var(--surface-c);color:var(--on-surface-variant);
+  padding:2px 6px;border-radius:var(--r-sm)}
+
+/* ──────────────────────────── buttons ─────────────────────────── */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:34px;padding:0 14px;border-radius:var(--r);border:1px solid transparent;
+  font-size:13px;font-weight:600;cursor:pointer;
+  transition:background var(--t-state),border-color var(--t-state),color var(--t-state)}
+.btn-primary{background:var(--primary);color:var(--on-primary)}
+.btn-primary:hover{background:var(--primary-container);color:var(--on-primary-container)}
+.btn-outline{background:transparent;border-color:var(--outline);color:var(--on-surface)}
+.btn-outline:hover{background:var(--surface-c)}
+.btn-tonal{background:var(--secondary-container);color:var(--on-secondary-container)}
+.btn-tonal:hover{filter:brightness(.96)}
+.btn-danger{background:var(--error-container);color:var(--on-error-container)}
+.btn-icon{width:34px;height:34px;padding:0;border-radius:var(--r);
+  background:transparent;border:1px solid var(--outline-variant);
+  color:var(--on-surface-variant);display:inline-grid;place-items:center;cursor:pointer}
+.btn-icon:hover{background:var(--surface-c);color:var(--on-surface)}
+.btn-sm{height:28px;padding:0 10px;font-size:12px}
+.btn[disabled]{opacity:.45;pointer-events:none}
+
+/* segmented control, for the rate selector and layer toggles */
+.seg{display:inline-flex;border:1px solid var(--outline-variant);
+  border-radius:var(--r);overflow:hidden;background:var(--surface-lowest)}
+.seg button{height:30px;padding:0 11px;border:0;background:transparent;
+  font-size:12px;font-weight:600;color:var(--on-surface-variant);cursor:pointer;
+  border-right:1px solid var(--outline-variant);transition:all var(--t-state)}
+.seg button:last-child{border-right:0}
+.seg button:hover{background:var(--surface-c);color:var(--on-surface)}
+.seg button.on{background:var(--primary);color:var(--on-primary)}
+
+/* ──────────────────────────── KPI ribbon ──────────────────────── */
+.kpis{display:grid;gap:var(--g-md);
+  grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr))}
+.kpi{background:var(--surface-lowest);border:1px solid var(--outline-variant);
+  border-radius:var(--r-md);padding:12px 14px}
+.kpi .k{font-size:11px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;
+  color:var(--on-surface-variant)}
+.kpi .v{font-family:"DM Mono";font-size:26px;font-weight:500;line-height:32px;
+  letter-spacing:-.4px;color:var(--on-surface);font-variant-numeric:tabular-nums}
+.kpi .n{font-size:12px;line-height:16px;color:var(--on-surface-variant)}
+.kpi.ok .v{color:var(--success)}
+.kpi.warn .v{color:var(--warning)}
+.kpi.err .v{color:var(--error)}
+
+/* ─────────────────────────── alarm ticker ─────────────────────── */
+.ticker{display:flex;align-items:flex-start;gap:var(--g-sm);
+  background:var(--error-container);color:var(--on-error-container);
+  border:1px solid var(--error-container);border-radius:var(--r-md);
+  padding:9px 12px;font-size:13px;font-weight:500;line-height:18px}
+.ticker b{font-weight:700}
+
+/* ────────────────────────────── table ─────────────────────────── */
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;font-size:11px;font-weight:600;letter-spacing:.4px;
+  text-transform:uppercase;color:var(--on-surface-variant);
+  padding:8px 10px;border-bottom:1px solid var(--outline-variant)}
+.tbl td{padding:9px 10px;border-bottom:1px solid var(--outline-variant);
+  color:var(--on-surface)}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr{transition:background var(--t-state)}
+.tbl tbody tr:hover{background:var(--surface-low)}
+.num{font-family:"DM Mono";font-variant-numeric:tabular-nums;font-size:12.5px}
+
+/* ────────────────────────── section header ────────────────────── */
+.sect{display:flex;align-items:center;gap:var(--g-sm);
+  padding:11px var(--g-lg);border-bottom:1px solid var(--outline-variant)}
+.sect h2{margin:0;font-family:"DM Sans";font-size:15px;font-weight:600;
+  color:var(--on-surface);letter-spacing:-.1px}
+.sect .note{margin-left:auto;font-size:12px;color:var(--on-surface-variant)}
+
+/* ───────────────────────────── layout ─────────────────────────── */
+.shell{max-width:1760px;margin:0 auto;padding:var(--g-lg) var(--page-margin) var(--g-xl)}
+.stack{display:flex;flex-direction:column;gap:var(--g-lg)}
+.row{display:flex;align-items:center;gap:var(--g-sm)}
+
+/* ───────────────────────────── scrollbars ────────────────────── */
+*::-webkit-scrollbar{width:10px;height:10px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:var(--outline-variant);border-radius:var(--r-full);
+  border:3px solid var(--background)}
+*::-webkit-scrollbar-thumb:hover{background:var(--outline)}
+
+/* ───────────────────────────── a11y ──────────────────────────── */
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:var(--r-sm)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

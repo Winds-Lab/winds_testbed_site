@@ -1,0 +1,14 @@
+{
+  "minlat": 23.8083,
+  "maxlat": 23.8213,
+  "minlon": 86.4344,
+  "maxlon": 86.449,
+  "kx": 0.9148553980536606,
+  "scale": 107692.3076922938,
+  "ox": 80.78291014552565,
+  "oy": 0.0,
+  "w": 1600,
+  "h": 1400,
+  "image": "map.svg",
+  "attribution": "Map data \u00a9 OpenStreetMap contributors (ODbL)"
+}

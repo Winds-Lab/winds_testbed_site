@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiosk — Mine Environment Monitoring</title>
+<script>
+/* A wall display defaults to DARK regardless of the machine's settings --
+   a bright screen in a control room at night is the wrong answer -- but an
+   explicit ?theme= or a saved choice still wins. */
+(function(){
+ var q=new URLSearchParams(location.search).get("theme");
+ var t=(q==="dark"||q==="light")?q:(localStorage.getItem("strata-theme")||"dark");
+ document.documentElement.setAttribute("data-theme",t);})();
+</script>
+<link rel="stylesheet" href="assets/theme.css">
+<style>
+html,body{height:100%;margin:0;overflow:hidden}
+body{display:flex;flex-direction:column;background:var(--surface);
+  color:var(--on-surface)}
+header{display:flex;align-items:center;gap:22px;padding:22px 30px 16px}
+.vdot{width:20px;height:20px;border-radius:var(--r-full);flex:none}
+.vmain{font-family:"DM Sans";font-size:42px;font-weight:700;line-height:48px;
+  letter-spacing:-.6px;color:var(--on-surface)}
+.vsub{font-size:20px;color:var(--on-surface-variant);font-weight:500}
+.right{margin-left:auto;text-align:right;flex:none}
+.clock{font-family:"DM Mono";font-size:38px;font-weight:500;line-height:42px;
+  color:var(--on-surface);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.meta{font-size:13px;color:var(--on-surface-variant);margin-top:3px}
+.back{display:block;font-size:12px;color:var(--on-surface-variant);
+  text-decoration:none;margin-bottom:4px;opacity:.45}
+.back:hover{opacity:1;color:var(--on-surface)}
+
+.alarms{margin:0 30px 14px;background:var(--error-container);
+  color:var(--on-error-container);border-radius:var(--r-md);
+  padding:12px 18px;font-size:18px;font-weight:600;line-height:25px}
+.alarms b{font-weight:700}
+
+main{flex:1;position:relative;margin:0 30px 22px;border-radius:var(--r-lg);
+  overflow:hidden;background:var(--surface-low);min-height:0;
+  border:1px solid var(--outline-variant)}
+#pan{position:absolute;transform-origin:0 0}
+#pan img{display:block;width:100%;height:100%}
+#links{position:absolute;inset:0;width:100%;height:100%}
+
+.pin{position:absolute;transform:translate(-50%,-50%);
+  display:flex;flex-direction:column;align-items:center;gap:6px}
+.dot{width:22px;height:22px;border-radius:var(--r-full);background:var(--success);
+  border:3px solid var(--surface);box-shadow:0 0 0 2px var(--outline-variant)}
+.pin.s-stale .dot{background:var(--warning)}
+.pin.s-lost  .dot{background:var(--error)}
+.pin.s-root  .dot{background:var(--primary);width:28px;height:28px}
+.plabel{font-family:"DM Sans";font-size:17px;font-weight:600;white-space:nowrap;
+  color:var(--on-surface);background:var(--surface);padding:2px 10px;
+  border-radius:var(--r);border:1px solid var(--outline-variant)}
+.pin.alarm .plabel{background:var(--error-container);color:var(--on-error-container);
+  border-color:var(--error-container)}
+.pval{font-family:"DM Mono";font-size:15px;color:var(--on-surface-variant);
+  background:var(--surface);padding:1px 8px;border-radius:var(--r-sm);
+  font-variant-numeric:tabular-nums;border:1px solid var(--outline-variant)}
+
+.tiles{position:absolute;left:18px;bottom:18px;display:flex;gap:12px}
+.t{background:var(--surface);border:1px solid var(--outline-variant);
+  border-radius:var(--r-md);padding:12px 18px;min-width:158px}
+.t .k{font-size:12px;letter-spacing:.5px;text-transform:uppercase;
+  color:var(--on-surface-variant);font-weight:700}
+.t .v{font-family:"DM Mono";font-size:34px;font-weight:500;color:var(--on-surface);
+  line-height:40px;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.t.bad .v{color:var(--error)} .t.warn .v{color:var(--warning)}
+.stale{position:absolute;inset:0;background:rgba(3,20,39,.8);display:flex;
+  align-items:center;justify-content:center;font-family:"DM Sans";font-size:34px;
+  color:var(--error);font-weight:700}
+</style>
+
+<header>
+  <span class="vdot" id="vdot" style="background:var(--on-surface-variant)"></span>
+  <div>
+    <div class="vmain" id="vmain">Connecting…</div>
+    <div class="vsub" id="vsub"></div>
+  </div>
+  <div class="right">
+    <a href="index.html" class="back" title="Back to the dashboard">&larr; dashboard</a>
+    <div class="clock" id="clock">--:--</div>
+    <div class="meta" id="meta"></div>
+  </div>
+</header>
+
+<div id="alarms" class="alarms" style="display:none"></div>
+
+<main id="box">
+  <div id="pan"><img id="mapimg" src="" alt=""><svg id="links"></svg></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="stale" id="offline" style="display:none">Console offline</div>
+</main>
+
+<script src="assets/icons.js"></script>
+<script src="assets/theme.js"></script>
+<script>
+
+
+const box = document.getElementById("box");
+const pan = document.getElementById("pan");
+const img = document.getElementById("mapimg");
+let sc=1, tx=0, ty=0, fitted=false;
+
+/* Same geometry rule as the overview: #pan takes the MAP's aspect ratio, so a
+   pin placed at a percentage of #pan lands on the right part of the image. */
+/*
+ * Prefer COVER so the display fills its frame -- letterbox bands read as a
+ * broken screen from across a room. But fall back to CONTAIN when covering
+ * would push a station off the edge: a wall display that hides a node is
+ * worse than one with a margin, because nobody is going to scroll it.
+ */
+let mode = "cover";
+function layout(){
+  const r = box.getBoundingClientRect();
+  const iw = img.naturalWidth || 1600, ih = img.naturalHeight || 1400;
+  const k = mode === "cover" ? Math.max(r.width/iw, r.height/ih)
+                             : Math.min(r.width/iw, r.height/ih);
+  pan.style.width=(iw*k)+"px"; pan.style.height=(ih*k)+"px";
+  pan.style.left=((r.width-iw*k)/2)+"px"; pan.style.top=((r.height-ih*k)/2)+"px";
+}
+/* True when every placed station fits the viewport at the current layout. */
+function allVisible(nodes){
+  const r=box.getBoundingClientRect();
+  const pw=parseFloat(pan.style.width), ph=parseFloat(pan.style.height);
+  const p=nodes.filter(n=>n.x!=null&&n.y!=null);
+  if(!pw||!ph||p.length<2) return true;
+  const ys=p.map(n=>n.y), xs=p.map(n=>n.x);
+  const m=0.10;
+  return ((Math.max(...xs)-Math.min(...xs))+m*2)*pw <= r.width
+      && ((Math.max(...ys)-Math.min(...ys))+m*2)*ph <= r.height;
+}
+function clamp(){
+  const r=box.getBoundingClientRect();
+  const pl=parseFloat(pan.style.left)||0, pt=parseFloat(pan.style.top)||0;
+  const w=(parseFloat(pan.style.width)||0)*sc, h=(parseFloat(pan.style.height)||0)*sc;
+  tx = w>=r.width  ? Math.min(-pl, Math.max(r.width -pl-w, tx)) : (r.width -w)/2-pl;
+  ty = h>=r.height ? Math.min(-pt, Math.max(r.height-pt-h, ty)) : (r.height-h)/2-pt;
+}
+function apply(){ clamp(); pan.style.transform=`translate(${tx}px,${ty}px) scale(${sc})`; }
+function fitStations(nodes){
+  const p = nodes.filter(n=>n.x!=null&&n.y!=null);
+  if(p.length<2) return;
+  mode = "cover"; layout();
+  if(!allVisible(nodes)){ mode = "contain"; layout(); }
+  const r=box.getBoundingClientRect();
+  const pw=parseFloat(pan.style.width), ph=parseFloat(pan.style.height);
+  if(!pw||!ph) return;
+  const xs=p.map(n=>n.x), ys=p.map(n=>n.y);
+  const x0=Math.min(...xs), x1=Math.max(...xs);
+  const y0=Math.min(...ys), y1=Math.max(...ys);
+  const m=0.12;
+  const bw=Math.max(.04,(x1-x0)+m*2)*pw, bh=Math.max(.04,(y1-y0)+m*2)*ph;
+  /* Never zoom past the point where the whole deployment still fits. */
+  sc=Math.max(1,Math.min(5,Math.min(r.width/bw, r.height/bh)));
+  tx=r.width/2-((x0+x1)/2)*pw*sc;
+  ty=r.height/2-((y0+y1)/2)*ph*sc;
+  apply();
+}
+img.addEventListener("load",()=>{layout();apply()});
+addEventListener("resize",()=>{layout();apply();fitted=false});
+
+function render(s){
+  const cl=s.nodes.filter(n=>n.status!=="root");
+  const ok=cl.filter(n=>n.status==="ok");
+  const down=cl.filter(n=>n.status==="lost");
+  const late=cl.filter(n=>n.status==="stale");
+  const alarmed=s.nodes.filter(n=>n.alarms.length);
+
+  let tone="ok";
+  let main = ok.length===cl.length
+    ? (alarmed.length ? `All ${cl.length} stations reporting`
+                      : `All ${cl.length} stations healthy`)
+    : `${ok.length} of ${cl.length} stations reporting`;
+  let sub="";
+  if(!s.serial_ok){ tone="bad"; main="No link to the surface station"; }
+  else if(down.length){ tone="bad";
+    sub=down.map(n=>`${n.name} silent ${fmtAge(n.age)}`).slice(0,2).join(" · "); }
+  else if(late.length){ tone="warn";
+    sub=late.map(n=>`${n.name} late`).join(" · "); }
+  else if(alarmed.length){ tone="warn"; sub=`${alarmed.length} with an active alarm`; }
+  else {
+    const d=s.nodes.map(n=>n.delivery).filter(x=>x&&x.pct!=null);
+    if(d.length) sub=(d.reduce((a,x)=>a+x.pct,0)/d.length).toFixed(1)+"% delivery";
+  }
+  document.getElementById("vdot").style.background=
+    tone==="bad"?"var(--error)":tone==="warn"?"var(--warning)":"var(--success)";
+  document.getElementById("vmain").textContent=main;
+  document.getElementById("vsub").textContent=sub;
+  document.getElementById("clock").textContent=
+    new Date(s.now*1000).toTimeString().slice(0,5);
+  document.getElementById("meta").textContent=
+    `${s.max_depth} hops · up ${fmtAge(s.uptime)}`;
+
+  const ab=document.getElementById("alarms");
+  if(alarmed.length){
+    ab.style.display="";
+    ab.innerHTML=alarmed.map(n=>
+      `<b>${esc(n.name)}</b> — ${n.alarms.map(esc).join(", ")}`).join(" &nbsp;·&nbsp; ");
+  } else ab.style.display="none";
+
+  layout();
+  const placed=s.nodes.filter(n=>n.x!=null&&n.y!=null);
+  const by={}; placed.forEach(n=>by[n.addr]=n);
+  document.getElementById("links").innerHTML=placed.map(n=>{
+    const p=n.parent&&by[n.parent]; if(!p) return "";
+    const dim=n.status!=="ok";
+    return `<line x1="${n.x*100}%" y1="${n.y*100}%" x2="${p.x*100}%" y2="${p.y*100}%"
+      stroke="${dim?"var(--outline)":"var(--primary)"}" stroke-width="${dim?2:3}"
+      ${dim?'stroke-dasharray="6 6"':""} stroke-linecap="round" opacity=".85"/>`;
+  }).join("");
+
+  document.querySelectorAll(".pin").forEach(e=>e.remove());
+  placed.forEach(n=>{
+    // One number per station, chosen by what matters: the problem if there is
+    // one, otherwise the primary reading, otherwise delivery.
+    let val="";
+    if(n.status==="lost") val="silent "+fmtAge(n.age);
+    else {
+      const env=Object.entries(n.readings).filter(([k])=>
+        !(s.sensors[k]||{}).health && n.readings[k].valid);
+      if(env.length) val=`${env[0][1].raw} ${(s.sensors[env[0][0]]||{}).unit||""}`;
+      else if(n.delivery&&n.delivery.pct!=null) val=n.delivery.pct.toFixed(0)+"%";
+    }
+    const el=document.createElement("div");
+    el.className=`pin s-${n.status}${n.alarms.length?" alarm":""}`;
+    el.style.left=(n.x*100)+"%"; el.style.top=(n.y*100)+"%";
+    el.innerHTML=`<span class="dot"></span><span class="plabel">${esc(n.name)}</span>`
+      + (val?`<span class="pval">${esc(val)}</span>`:"");
+    pan.appendChild(el);
+  });
+  if(!fitted && img.naturalWidth){ fitted=true; fitStations(s.nodes); } else apply();
+
+  const d=s.nodes.map(n=>n.delivery).filter(x=>x&&x.pct!=null);
+  const avg=d.length?d.reduce((a,x)=>a+x.pct,0)/d.length:null;
+  const alarms=s.nodes.reduce((a,n)=>a+n.alarms.length,0);
+  document.getElementById("tiles").innerHTML=[
+    ["Stations",`${ok.length}/${cl.length}`,""],
+    ["Delivery",avg!=null?avg.toFixed(1)+"%":"—",avg!=null&&avg<90?"warn":""],
+    ["Alarms",alarms,alarms?"bad":""],
+  ].map(([k,v,c])=>`<div class="t ${c}"><div class="k">${k}</div>
+     <div class="v">${v}</div></div>`).join("");
+}
+
+async function tick(){
+  try{
+    const s=await (await fetch("api/state.json")).json();
+    document.getElementById("offline").style.display="none";
+    render(s);
+  }catch(e){
+    document.getElementById("offline").style.display="flex";
+  }
+}
+function setMapSource(){
+  const want = currentTheme()==="dark" ? "map-dark.svg" : "map.svg";
+  if(!img.src.endsWith(want)) img.src = want;
+}
+document.addEventListener("themechange", ()=>{ setMapSource(); fitted=false; });
+setMapSource();
+tick(); setInterval(tick,3000);
+</script>
+
+<script>
+/* Static snapshot: there is no console behind this page. */
+const STATIC_SNAPSHOT = true;
+async function staticRefuse(){
+  alert("This is a demonstration of the console.\n\nThe controls are disabled here. On the real system this button changes the the lamp or the reporting rate of a node over the mesh.");
+  throw new Error("static snapshot");
+}
+addEventListener("DOMContentLoaded",()=>{
+  const b=document.createElement("div");
+  b.textContent="Demonstration — a working model of the console, running on recorded data. Controls are disabled.";
+  b.style.cssText="position:sticky;top:0;z-index:99;padding:6px 14px;font:500 12px/1.5 "
+    +"system-ui,sans-serif;text-align:center;background:#f6c98f;color:#3a2a14";
+  document.body.prepend(b);
+});
+</script>

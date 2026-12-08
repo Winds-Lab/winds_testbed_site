@@ -1,0 +1,1194 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mine Environment Monitoring — Surface Control</title>
+<script>
+/* Set the theme before first paint, so a dark control room never gets a
+   white flash on load. */
+(function(){
+ /* ?theme=dark|light pins the theme for this load -- useful for a kiosk
+    screen that must stay dark regardless of the machine's settings, and for
+    capturing both themes in screenshots. Otherwise: the operator's saved
+    choice, else the OS preference. */
+ var q=new URLSearchParams(location.search).get("theme");
+ var t=(q==="dark"||q==="light")?q:localStorage.getItem("strata-theme");
+ document.documentElement.setAttribute("data-theme",
+   t || (matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"));})();
+</script>
+<link rel="stylesheet" href="assets/theme.css">
+<style>
+/* ── page-specific layout on top of the design system ───────────────── */
+.ticker-wrap{display:flex;gap:var(--g-sm);align-items:stretch}
+.ticker-wrap .ticker{flex:1;min-width:0}
+
+.mapcard{overflow:hidden}
+.ctrlbar{display:flex;align-items:center;gap:var(--g-sm);flex-wrap:wrap;
+  padding:10px var(--g-lg);border-bottom:1px solid var(--outline-variant);
+  background:var(--surface-lowest)}
+.ctrlbar .spacer{margin-left:auto}
+
+#mapview{position:relative;height:min(74vh,800px);overflow:hidden;
+  background:var(--surface-low);cursor:grab}
+#mapview.drag{cursor:grabbing}
+#pan{position:absolute;transform-origin:0 0}
+#pan img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+#links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+
+.mk{position:absolute;transform:translate(-50%,-50%);cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:3px;
+  transition:filter var(--t-state)}
+.mk .ring{width:15px;height:15px;border-radius:var(--r-full);
+  background:var(--success);border:2.5px solid var(--surface-lowest);
+  box-shadow:0 0 0 1px var(--outline-variant);transition:transform var(--t-state)}
+.mk:hover .ring{transform:scale(1.3)}
+.mk.s-stale .ring{background:var(--warning)}
+.mk.s-lost  .ring{background:var(--error)}
+.mk.s-root  .ring{background:var(--primary);width:19px;height:19px}
+.mk.sel .ring{box-shadow:0 0 0 3px var(--primary)}
+.mk.dim{opacity:.3}
+/* the small detail boxes over the map */
+.mk .nm{font-size:11px;font-weight:600;white-space:nowrap;color:var(--on-surface);
+  background:var(--surface-lowest);border:1px solid var(--outline-variant);
+  padding:1px 6px;border-radius:var(--r-sm);line-height:15px}
+.mk .rd{font-family:"DM Mono";font-size:10.5px;line-height:14px;
+  font-variant-numeric:tabular-nums;color:var(--on-surface-variant);
+  background:var(--surface-lowest);border:1px solid var(--outline-variant);
+  border-radius:var(--r-sm);padding:0 5px;white-space:nowrap}
+.mk.alarm .nm{background:var(--error-container);color:var(--on-error-container);
+  border-color:var(--error-container)}
+
+.mapfloat{position:absolute;right:var(--g-md);top:var(--g-md);
+  display:flex;flex-direction:column;gap:6px;z-index:4}
+.maplegend{position:absolute;left:var(--g-md);bottom:var(--g-md);z-index:4;
+  display:flex;gap:var(--g-md);align-items:center;flex-wrap:wrap;
+  background:var(--surface-lowest);border:1px solid var(--outline-variant);
+  border-radius:var(--r);padding:6px 10px;font-size:11px;
+  color:var(--on-surface-variant)}
+.maplegend i{width:8px;height:8px;border-radius:var(--r-full);display:inline-block;
+  margin-right:5px;vertical-align:middle}
+.mapcredit{position:absolute;right:var(--g-md);bottom:var(--g-md);z-index:4;
+  font-size:10.5px;color:var(--on-surface-variant);background:var(--surface-lowest);
+  border:1px solid var(--outline-variant);border-radius:var(--r-sm);padding:2px 7px;
+  opacity:.9}
+.mapwrap.off{display:none}
+.mapempty{position:absolute;inset:0;display:grid;place-items:center;
+  color:var(--on-surface-variant);font-size:13px;text-align:center;padding:2rem}
+
+/* ── map + quick inspector, side by side ──────────────────────────────
+ *
+ * The designer's layout: the map keeps the room it needs and the inspector
+ * is a narrow column beside it, not an overlay. Clicking a pin should answer
+ * "what is that station" without covering up the map you clicked it on --
+ * the full-height drawer stays for the deep read, reached from this panel's
+ * own button or from a Station readings card.
+ */
+.mapwrap{display:flex;align-items:stretch}
+.mapwrap #mapview{flex:1;min-width:0}
+#qi{width:336px;flex:0 0 336px;border-left:1px solid var(--outline-variant);
+  background:var(--surface-lowest);display:flex;flex-direction:column;
+  padding:var(--g-lg);gap:var(--g-md);overflow:auto}
+#qi .qi-head{display:flex;align-items:flex-start;justify-content:space-between;
+  gap:var(--g-sm);padding-bottom:10px;border-bottom:1px solid var(--outline-variant)}
+#qi .qi-head h3{font-family:var(--font-headline,inherit);font-size:21px;
+  line-height:26px;margin:0;font-weight:600}
+#qi .qi-sub{font-family:"DM Mono";font-size:11.5px;color:var(--on-surface-variant);
+  margin-top:2px}
+#qi .qi-seen{font-family:"DM Mono";font-size:11.5px;white-space:nowrap;
+  color:var(--on-surface-variant);font-variant-numeric:tabular-nums}
+#qi .qi-alarms{background:var(--error-container);color:var(--on-error-container);
+  border-radius:var(--r);padding:10px 12px}
+#qi .qi-alarms b{display:block;font-size:11px;letter-spacing:.06em;
+  text-transform:uppercase;margin-bottom:4px;font-weight:600}
+#qi .qi-alarms li{list-style:none;font-size:13px;line-height:19px}
+#qi .qi-alarms li::before{content:"▪";margin-right:6px}
+#qi .qi-lqtop{display:flex;justify-content:space-between;align-items:baseline;
+  margin-bottom:5px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--on-surface-variant)}
+#qi .qi-lqtop em{font-family:"DM Mono";font-style:normal;font-size:11.5px;
+  letter-spacing:0;text-transform:none;font-variant-numeric:tabular-nums}
+#qi .qi-bar{height:8px;border-radius:var(--r-full);background:var(--surface-low);
+  overflow:hidden}
+#qi .qi-bar i{display:block;height:100%;border-radius:var(--r-full);
+  transition:width var(--t-state)}
+#qi .qi-trio{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--g-sm);
+  text-align:center;background:var(--surface-low);border-radius:var(--r);
+  padding:9px 6px;margin-top:10px}
+#qi .qi-trio span{display:block;font-size:11px;color:var(--on-surface-variant)}
+#qi .qi-trio b{display:block;font-family:"DM Mono";font-size:15px;font-weight:500;
+  font-variant-numeric:tabular-nums;margin-top:2px}
+#qi .qi-kv{display:flex;justify-content:space-between;align-items:baseline;
+  gap:var(--g-sm);font-size:13px;padding:3px 0}
+#qi .qi-kv span{color:var(--on-surface-variant)}
+#qi .qi-kv b{font-family:"DM Mono";font-size:12px;font-weight:500;
+  font-variant-numeric:tabular-nums}
+#qi .qi-rule{border-top:1px solid var(--outline-variant);padding-top:8px}
+#qi .qi-foot{margin-top:auto;padding-top:var(--g-md)}
+#qi .qi-foot .btn{width:100%}
+#qi .qi-idle{color:var(--on-surface-variant);font-size:13px;line-height:20px}
+/* Below this the two columns no longer both fit; the inspector goes under
+   the map rather than squeezing it to a strip. */
+@media(max-width:1180px){
+  .mapwrap{flex-direction:column}
+  #qi{width:auto;flex:none;border-left:none;
+      border-top:1px solid var(--outline-variant)}
+}
+
+/* topology view */
+#topoview{display:none;height:min(74vh,800px);overflow:auto;padding:var(--g-lg);
+  background:var(--surface-low)}
+#topoview.on{display:block}
+#mapview.off{display:none}
+
+/* station dock */
+.dock{display:grid;gap:var(--g-md);padding:var(--g-lg);
+  grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
+.st{border:1px solid var(--outline-variant);border-radius:var(--r-md);
+  background:var(--surface-lowest);overflow:hidden;cursor:pointer;
+  transition:border-color var(--t-state)}
+.st:hover{border-color:var(--primary)}
+.st.alarm{border-color:var(--error)}
+.st header{display:flex;align-items:flex-start;gap:var(--g-sm);
+  padding:11px 13px 9px;border-bottom:1px solid var(--outline-variant)}
+.st header h3{margin:0;font-family:"DM Sans";font-size:14px;font-weight:600;
+  color:var(--on-surface)}
+.st header p{margin:1px 0 0;font-size:11.5px;color:var(--on-surface-variant)}
+.st .rds{padding:4px 13px 8px}
+.rd-row{display:flex;align-items:center;gap:var(--g-sm);padding:5px 0;
+  border-bottom:1px solid var(--outline-variant)}
+.rd-row:last-child{border-bottom:0}
+.rd-row .k{font-size:11px;font-weight:600;letter-spacing:.3px;text-transform:uppercase;
+  color:var(--on-surface-variant);flex:1}
+.rd-row .v{font-family:"DM Mono";font-size:14px;font-weight:500;
+  font-variant-numeric:tabular-nums;color:var(--on-surface)}
+.rd-row .u{font-size:11px;color:var(--on-surface-variant)}
+.rd-row.bad .v{color:var(--error)}
+.rd-row.flt .v{color:var(--warning);font-size:12px}
+.st .foot{display:flex;flex-wrap:wrap;gap:3px 12px;padding:7px 13px;
+  background:var(--surface-low);border-top:1px solid var(--outline-variant);
+  font-size:11px;color:var(--on-surface-variant)}
+.st .foot b{font-family:"DM Mono";color:var(--on-surface);font-weight:500}
+.st .alarmline{margin:0 13px 9px;background:var(--error-container);
+  color:var(--on-error-container);border-radius:var(--r);padding:6px 9px;
+  font-size:11.5px;font-weight:600;line-height:16px}
+
+/* control + console */
+.cols{display:grid;gap:var(--g-lg);grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+@media(max-width:1100px){.cols{grid-template-columns:1fr}}
+.ctlrow{display:flex;align-items:center;gap:var(--g-sm);padding:9px 12px;
+  border:1px solid var(--outline-variant);border-radius:var(--r);
+  margin-bottom:var(--g-sm);flex-wrap:wrap}
+.ctlrow .who{flex:1;min-width:130px}
+.ctlrow .who b{display:block;font-family:"DM Sans";font-size:13.5px;font-weight:600;
+  color:var(--on-surface)}
+.ctlrow .who span{font-size:11px;color:var(--on-surface-variant)}
+.ratebox{display:flex;flex-direction:column;gap:3px;align-items:flex-end}
+.ratelab{font-size:10.5px;letter-spacing:.3px;text-transform:uppercase;
+  font-weight:600;color:var(--on-surface-variant)}
+.ratewarn{font-size:10.5px;color:var(--warning)}
+@media(max-width:1500px){.ctlrow .ratebox{align-items:flex-start;width:100%}}
+.lamp{width:14px;height:14px;border-radius:var(--r-full);flex:none;
+  background:var(--surface-c);border:1px solid var(--outline)}
+.lamp.on{background:var(--warning);border-color:var(--warning);
+  box-shadow:0 0 0 3px var(--warning-container)}
+
+pre.rawlog{margin:0;height:260px;overflow:auto;background:var(--surface-lowest);
+  border:1px solid var(--outline-variant);border-radius:var(--r);
+  padding:10px 12px;font-family:"DM Mono";font-size:11.5px;line-height:17px;
+  color:var(--on-surface-variant);white-space:pre-wrap;word-break:break-word}
+.cmdrow{display:flex;gap:var(--g-sm);margin-top:var(--g-sm)}
+.cmdrow input{flex:1;height:34px;padding:0 11px;border-radius:var(--r);
+  border:1px solid var(--outline);background:var(--surface-lowest);
+  color:var(--on-surface);font-family:"DM Mono";font-size:12.5px}
+.cmdrow input:focus{outline:none;border-color:var(--primary)}
+
+.evt{display:flex;gap:var(--g-sm);align-items:baseline;padding:6px 2px;
+  border-bottom:1px solid var(--outline-variant);font-size:12.5px}
+.evt:last-child{border-bottom:0}
+.evt time{font-family:"DM Mono";font-size:11px;color:var(--on-surface-variant);flex:none}
+.evt.alarm{color:var(--error)} .evt.fault{color:var(--warning)}
+
+/* ── node inspector ─────────────────────────────────────────────────── */
+#scrim{position:fixed;inset:0;background:rgba(3,20,39,.4);opacity:0;
+  pointer-events:none;transition:opacity var(--t-enter);z-index:40}
+#scrim.on{opacity:1;pointer-events:auto}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,96vw);z-index:41;
+  background:var(--surface-lowest);border-left:1px solid var(--outline-variant);
+  transform:translateX(100%);transition:transform var(--t-enter);
+  display:flex;flex-direction:column}
+#drawer.open{transform:none}
+.dw-head{display:flex;align-items:flex-start;gap:var(--g-sm);padding:14px var(--g-lg);
+  border-bottom:1px solid var(--outline-variant)}
+.dw-head h2{margin:0;font-family:"DM Sans";font-size:17px;font-weight:600;
+  color:var(--on-surface)}
+.dw-head p{margin:2px 0 0;font-size:12px;color:var(--on-surface-variant)}
+#dw-body{flex:1;overflow:auto;padding:0 var(--g-lg) var(--g-lg)}
+.dw-s{padding:13px 0;border-bottom:1px solid var(--outline-variant)}
+.dw-s:last-child{border-bottom:0}
+.dw-s h4{margin:0 0 8px;font-size:11px;font-weight:600;letter-spacing:.4px;
+  text-transform:uppercase;color:var(--on-surface-variant)}
+.kv{display:flex;justify-content:space-between;gap:var(--g-md);padding:4px 0;
+  font-size:13px}
+.kv .k{color:var(--on-surface-variant)}
+.kv .v{font-family:"DM Mono";font-weight:500;color:var(--on-surface);
+  font-variant-numeric:tabular-nums;text-align:right}
+.kvnote{font-size:11.5px;color:var(--on-surface-variant);line-height:16px;
+  margin:-2px 0 4px}
+.note-box{font-size:12px;line-height:17px;padding:8px 10px;border-radius:var(--r);
+  margin-bottom:8px}
+.nb-ok{background:var(--success-container);color:var(--on-success-container)}
+.nb-warn{background:var(--warning-container);color:var(--on-warning-container)}
+.nb-err{background:var(--error-container);color:var(--on-error-container)}
+.nb-info{background:var(--surface-c);color:var(--on-surface-variant)}
+.lqbar{height:7px;border-radius:var(--r-full);background:var(--surface-c);
+  overflow:hidden;margin:7px 0 9px}
+.lqbar>i{display:block;height:100%;border-radius:var(--r-full)}
+.sp{vertical-align:middle;margin-left:6px}
+.btnrow{display:flex;gap:6px;flex-wrap:wrap}
+.diagbtn{display:flex;align-items:center;justify-content:center;gap:6px;
+  width:100%;height:38px;margin-top:var(--g-md);border-radius:var(--r);
+  background:var(--primary);color:var(--on-primary);font-size:13px;font-weight:600}
+.diagbtn:hover{background:var(--primary-container);color:var(--on-primary-container)}
+</style>
+
+<!-- ─────────────────────────── app bar ─────────────────────────── -->
+<nav class="appbar">
+  <div class="brand">
+    <span class="glyph" id="brandglyph"></span>
+    <span><b>Mine Environment Monitoring</b>
+      <span>Surface control · 6TiSCH / RPL testbed</span></span>
+  </div>
+  <div class="tabs" aria-label="Surface Control sections">
+    <a class="tab on" href="#overview">Overview</a>
+    <a class="tab" href="#stations">Stations</a>
+    <a class="tab" href="#control">Control</a>
+    <a class="tab" href="#console">Console</a>
+    <span class="tabdiv"></span>
+    <a class="tab ext" href="overview.html">Map view</a>
+    <a class="tab ext" href="kiosk.html">Kiosk</a>
+  </div>
+  <div class="navright">
+    <span class="pill p-err" id="linkpill"><span class="dot"></span>connecting</span>
+    <span class="mono-md" id="clock">--:--:--</span>
+    <button class="btn-icon" id="themebtn" onclick="toggleTheme()"></button>
+  </div>
+</nav>
+
+<div class="shell stack">
+
+  <div class="ticker-wrap" id="tickerwrap" style="display:none">
+    <div class="ticker" id="ticker"></div>
+  </div>
+
+  <!-- ───────────────────────── KPI ribbon ───────────────────────── -->
+  <section id="overview" aria-label="Network Overview">
+    <div class="kpis" id="kpis"></div>
+  </section>
+
+  <!-- ──────────────────── map + topology canvas ─────────────────── -->
+  <section class="card mapcard" aria-label="Spatial site map and network topology">
+    <div class="ctrlbar">
+      <div class="seg" role="group" aria-label="Map canvas views">
+        <button id="vm-map"  class="on" onclick="setView('map')">Site map</button>
+        <button id="vm-topo"          onclick="setView('topo')">RPL topology</button>
+        <button id="vm-table"         onclick="setView('table')">Table</button>
+      </div>
+      <div class="seg" role="group" aria-label="Map layers">
+        <button id="ly-links" class="on" onclick="toggleLayer('links')">RPL links</button>
+        <button id="ly-vals"  class="on" onclick="toggleLayer('vals')">Live values</button>
+      </div>
+      <div class="seg spacer" role="group" aria-label="Filter stations">
+        <button id="fl-all"   class="on" onclick="setFilter('all')">All</button>
+        <button id="fl-alarm"          onclick="setFilter('alarm')">Alarms</button>
+        <button id="fl-relay"          onclick="setFilter('relay')">Relays</button>
+      </div>
+      <button class="btn btn-outline btn-sm" onclick="mapReset()">Fit</button>
+      <button class="btn btn-outline btn-sm" onclick="refreshTopo()">Refresh topology</button>
+    </div>
+
+    <div class="mapwrap">
+    <div id="mapview">
+      <div id="pan"><img id="mapimg" alt=""><svg id="links"></svg></div>
+      <div class="mapfloat">
+        <button class="btn-icon" onclick="mapZoom(1.45)" title="Zoom in"></button>
+        <button class="btn-icon" onclick="mapZoom(1/1.45)" title="Zoom out"></button>
+      </div>
+      <div class="maplegend">
+        <span><i style="background:var(--primary)"></i>Root</span>
+        <span><i style="background:var(--success)"></i>Online</span>
+        <span><i style="background:var(--warning)"></i>Late</span>
+        <span><i style="background:var(--error)"></i>Silent</span>
+        <span class="mono-sm" id="maplegendnote"></span>
+      </div>
+      <div class="mapempty" id="mapempty" style="display:none"></div>
+      <div class="mapcredit">Map data © OpenStreetMap contributors (ODbL)</div>
+    </div>
+    <aside id="qi" aria-label="Station quick inspector" aria-live="polite"></aside>
+    </div>
+    <div id="topoview"><div id="topo"></div></div>
+  </section>
+
+  <!-- ─────────────────────── station readings ───────────────────── -->
+  <section class="card" id="stations">
+    <div class="sect"><h2>Station readings</h2>
+      <span class="note" id="st-note"></span></div>
+    <div class="dock" id="dock"></div>
+  </section>
+
+  <!-- ───────────────────── control + console ────────────────────── -->
+  <div class="cols">
+    <section class="card" id="control">
+      <div class="sect"><h2>Remote control</h2>
+        <span class="note">lamp / actuator per station</span></div>
+      <div class="panel-pad" id="ctl"></div>
+    </section>
+
+    <section class="card" id="console">
+      <div class="sect"><h2>Direct console</h2>
+        <span class="note">root shell</span></div>
+      <div class="panel-pad">
+        <pre class="rawlog" id="raw"></pre>
+        <div class="cmdrow">
+          <input id="cmdin" placeholder="root command — e.g.  nodes   or   led 60b7 on"
+                 onkeydown="if(event.key==='Enter')sendRaw()">
+          <button class="btn btn-primary" onclick="sendRaw()">Send</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="sect"><h2>Event log</h2><span class="note" id="evt-note"></span></div>
+    <div class="panel-pad" id="events"></div>
+  </section>
+</div>
+
+<!-- ───────────────────────── node inspector ────────────────────── -->
+<div id="scrim" onclick="closeDrawer()"></div>
+<aside id="drawer" aria-label="Station details">
+  <div class="dw-head">
+    <div style="flex:1">
+      <h2 id="dw-title">Station</h2>
+      <p id="dw-sub"></p>
+    </div>
+    <button class="btn-icon" onclick="closeDrawer()" title="Close"></button>
+  </div>
+  <div id="dw-body"></div>
+</aside>
+
+<script src="assets/icons.js"></script>
+<script src="assets/theme.js"></script>
+<script>
+let LAST = null, focused = null;
+/* Two independent selections. `picked` is the map's quick inspector -- light,
+   non-modal, survives a pan. `focused` is the full drawer. A station can be
+   in both at once, which is why they are not one variable. */
+let picked = null;
+/* ?view=map|topo|table opens straight into one canvas -- handy for a saved
+   link, and for capturing a specific view. */
+let view = (v => ["map","topo","table"].includes(v) ? v : "map")(
+             new URLSearchParams(location.search).get("view"));
+let filter = "all";
+const layers = { links: true, vals: true };
+
+/* ── map pan / zoom ──────────────────────────────────────────────── */
+let sc = 1, tx = 0, ty = 0, dragging = false, lx = 0, ly = 0, fitted = false;
+const box = document.getElementById("mapview");
+const pan = document.getElementById("pan");
+const img = document.getElementById("mapimg");
+
+/* #pan carries the MAP's aspect ratio so a marker placed at a percentage of
+   it lands on the right part of the image; letterboxing inside a wider
+   container would slide every marker off its true position. */
+/*
+ * Fill the card when possible, letterbox when filling would hide a station.
+ *
+ * The campus extract is nearly square and the card is wide, so the two goals
+ * compete. The canvas is sized tall enough that filling usually wins; when a
+ * deployment is spread so far that cropping would push a node out of frame,
+ * showing every node takes priority over filling every pixel.
+ */
+let mapMode = "cover";
+function allStationsVisible(){
+  if(!LAST) return true;
+  const p=LAST.nodes.filter(n=>n.x!=null&&n.y!=null);
+  if(p.length<2) return true;
+  const r=box.getBoundingClientRect();
+  const pw=parseFloat(pan.style.width), ph=parseFloat(pan.style.height);
+  if(!pw||!ph) return true;
+  const xs=p.map(n=>n.x), ys=p.map(n=>n.y), m=.06;
+  return ((Math.max(...xs)-Math.min(...xs))+m*2)*pw <= r.width
+      && ((Math.max(...ys)-Math.min(...ys))+m*2)*ph <= r.height;
+}
+function layout(){
+  const r = box.getBoundingClientRect();
+  const iw = img.naturalWidth || 1600, ih = img.naturalHeight || 1400;
+  const k = mapMode==="cover" ? Math.max(r.width/iw, r.height/ih)
+                              : Math.min(r.width/iw, r.height/ih);
+  pan.style.width=(iw*k)+"px"; pan.style.height=(ih*k)+"px";
+  pan.style.left=((r.width-iw*k)/2)+"px"; pan.style.top=((r.height-ih*k)/2)+"px";
+}
+function clampMap(){
+  const r=box.getBoundingClientRect();
+  const pl=parseFloat(pan.style.left)||0, pt=parseFloat(pan.style.top)||0;
+  const w=(parseFloat(pan.style.width)||0)*sc, h=(parseFloat(pan.style.height)||0)*sc;
+  tx = w>=r.width  ? Math.min(-pl, Math.max(r.width -pl-w, tx)) : (r.width -w)/2-pl;
+  ty = h>=r.height ? Math.min(-pt, Math.max(r.height-pt-h, ty)) : (r.height-h)/2-pt;
+}
+function applyMapTransform(){
+  clampMap(); pan.style.transform=`translate(${tx}px,${ty}px) scale(${sc})`;
+}
+function mapZoom(f){
+  const r=box.getBoundingClientRect(), cx=r.width/2, cy=r.height/2;
+  const ns=Math.max(1,Math.min(9,sc*f));
+  tx=cx-(cx-tx)*(ns/sc); ty=cy-(cy-ty)*(ns/sc); sc=ns; applyMapTransform();
+}
+function mapReset(){ sc=1; tx=0; ty=0; layout(); fitStations(); }
+function fitStations(){
+  if(!LAST) return applyMapTransform();
+  const p=LAST.nodes.filter(n=>n.x!=null&&n.y!=null);
+  if(p.length<2) return applyMapTransform();
+  mapMode="cover"; layout();
+  if(!allStationsVisible()){ mapMode="contain"; layout(); }
+  const r=box.getBoundingClientRect();
+  const pw=parseFloat(pan.style.width), ph=parseFloat(pan.style.height);
+  if(!pw||!ph) return applyMapTransform();
+  const xs=p.map(n=>n.x), ys=p.map(n=>n.y), m=.08;
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const bw=Math.max(.04,(x1-x0)+m*2)*pw, bh=Math.max(.04,(y1-y0)+m*2)*ph;
+  sc=Math.max(1,Math.min(6,Math.min(r.width/bw, r.height/bh)));
+  tx=r.width/2-((x0+x1)/2)*pw*sc; ty=r.height/2-((y0+y1)/2)*ph*sc;
+  applyMapTransform();
+}
+/*
+ * Drag the map, but only once it is clearly a drag.
+ *
+ * This used to capture the pointer on pointerdown. Pointer capture retargets
+ * every later event for that pointer to the capturing element, so the `click`
+ * landed on #mapview and NEVER on the station marker under the cursor -- the
+ * markers were unclickable, however precisely you hit them. Capture is still
+ * what makes a drag survive leaving the card, so it is taken on the first
+ * movement past the slop threshold instead of up front. Below that threshold
+ * nothing is captured and the marker gets its click like any other element.
+ */
+const DRAG_SLOP = 4;              /* px before a press becomes a drag */
+let pressing = false, pid = null;
+box.addEventListener("pointerdown",e=>{
+  pressing=true; dragging=false; pid=e.pointerId; lx=e.clientX; ly=e.clientY;});
+box.addEventListener("pointermove",e=>{
+  if(!pressing) return;
+  if(!dragging){
+    if(Math.abs(e.clientX-lx)+Math.abs(e.clientY-ly) < DRAG_SLOP) return;
+    dragging=true; box.classList.add("drag");
+    try{ box.setPointerCapture(pid); }catch(_){}
+  }
+  tx+=e.clientX-lx; ty+=e.clientY-ly; lx=e.clientX; ly=e.clientY; applyMapTransform();});
+/*
+ * Selection is resolved here, on pointerup, by hit-testing the press point --
+ * NOT by a click handler on the marker. Two separate things break that:
+ *
+ *   - pointer capture retargets the implicit click to the capturing element,
+ *     so the marker never sees it; and
+ *   - drawMap deletes and rebuilds every marker on each poll, so a refresh
+ *     landing between press and release destroys the element mid-click and
+ *     no click is dispatched at all.
+ *
+ * Hit-testing the live DOM at release time is immune to both.
+ */
+function endDrag(e){
+  const wasDrag = dragging;
+  if(dragging){ try{ box.releasePointerCapture(pid); }catch(_){} }
+  const pressed = pressing;
+  pressing=false; dragging=false; pid=null; box.classList.remove("drag");
+  if(!pressed || wasDrag || !e || e.type!=="pointerup") return;
+  const hit = document.elementFromPoint(e.clientX, e.clientY);
+  const mk  = hit && hit.closest && hit.closest(".mk");
+  if(mk && mk.dataset.handle) pickNode(mk.dataset.handle);
+}
+box.addEventListener("pointerup",endDrag);
+box.addEventListener("pointercancel",endDrag);
+box.addEventListener("wheel",e=>{e.preventDefault();mapZoom(e.deltaY<0?1.14:1/1.14)},
+  {passive:false});
+img.addEventListener("load",()=>{layout();applyMapTransform()});
+addEventListener("resize",()=>{layout();applyMapTransform()});
+
+/* The map has a dark rendering of its own; a CSS-inverted light map turns the
+   greens brown and flattens the building relief. */
+function setMapSource(){
+  const want = currentTheme()==="dark" ? "map-dark.svg" : "map.svg";
+  if(!img.src.endsWith(want)) img.src = want;
+}
+document.addEventListener("themechange", ()=>{ setMapSource(); if(LAST) render(LAST); });
+
+/* ── view modes, layers, filters ─────────────────────────────────── */
+function setView(v){
+  view=v;
+  document.getElementById("vm-map").classList.toggle("on",v==="map");
+  document.getElementById("vm-topo").classList.toggle("on",v==="topo");
+  document.getElementById("vm-table").classList.toggle("on",v==="table");
+  document.querySelector(".mapwrap").classList.toggle("off",v!=="map");
+  document.getElementById("topoview").classList.toggle("on",v!=="map");
+  if(v==="map"){ layout(); applyMapTransform(); }
+  if(LAST) render(LAST);
+}
+function toggleLayer(k){
+  layers[k]=!layers[k];
+  document.getElementById(k==="links"?"ly-links":"ly-vals")
+    .classList.toggle("on",layers[k]);
+  if(LAST) render(LAST);
+}
+function setFilter(f){
+  filter=f;
+  for(const [id,val] of [["fl-all","all"],["fl-alarm","alarm"],["fl-relay","relay"]])
+    document.getElementById(id).classList.toggle("on",filter===val);
+  if(LAST) render(LAST);
+}
+function passesFilter(n){
+  if(filter==="alarm") return n.alarms.length>0;
+  if(filter==="relay") return !Object.keys(n.readings)
+      .some(k=>!(LAST.sensors[k]||{}).health);
+  return true;
+}
+
+/* ── sparkline ───────────────────────────────────────────────────── */
+function spark(v){
+  if(!v||v.length<3)return"";
+  const w=48,h=15,lo=Math.min(...v),hi=Math.max(...v),r=(hi-lo)||1;
+  const p=v.map((x,i)=>`${(i/(v.length-1)*w).toFixed(1)},${(h-((x-lo)/r)*h).toFixed(1)}`);
+  return `<svg class="sp" width="${w}" height="${h}" aria-hidden="true"><polyline
+    points="${p.join(" ")}" fill="none" stroke="var(--primary)" stroke-width="1.5"
+    stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+
+/* ── KPI ribbon ──────────────────────────────────────────────────── */
+function kpis(s){
+  const cl=s.nodes.filter(n=>n.status!=="root");
+  const on=cl.filter(n=>n.status==="ok").length;
+  const d=s.nodes.map(n=>n.delivery).filter(x=>x&&x.pct!=null);
+  const avg=d.length?d.reduce((a,x)=>a+x.pct,0)/d.length:null;
+  const alarms=s.nodes.reduce((a,n)=>a+n.alarms.length,0);
+  const faults=s.nodes.reduce((a,n)=>
+    a+Object.values(n.readings).filter(r=>!r.valid).length,0);
+  const txf=s.nodes.reduce((a,n)=>a+n.tx_fail,0);
+  const qcap=s.queue_capacity||16;
+  const q=Math.max(0,...s.nodes.map(n=>{const x=n.readings.queue;
+    return x&&x.valid?+x.raw:0;}));
+  const t=[
+    ["Stations online",`${on}`,`${cl.length} known`, on<cl.length?"warn":""],
+    ["Network depth",`${s.max_depth}`,"max hops from surface",""],
+    ["Delivery ratio",avg!=null?avg.toFixed(1)+"%":"—",
+      d.length?`over ${fmtAge(s.pdr_window)}`:"no data",
+      avg!=null?(avg<90?"err":"ok"):""],
+    ["Active alarms",`${alarms}`,alarms?"threshold exceeded":"all nominal",
+      alarms?"err":""],
+    ["Sensor faults",`${faults}`,faults?"not readable":"all responding",
+      faults?"warn":""],
+    ["Busiest queue",`${q}/${qcap}`,q>=qcap*.6?"congested":"headroom",
+      q>=qcap*.6?"warn":""],
+  ];
+  document.getElementById("kpis").innerHTML=t.map(([k,v,n,c])=>
+    `<article class="kpi ${c}"><span class="k">${k}</span>
+     <div class="v">${v}</div><span class="n">${esc(n)}</span></article>`).join("");
+}
+
+/* ── alarm ticker ────────────────────────────────────────────────── */
+function ticker(s){
+  const al=s.nodes.filter(n=>n.alarms.length);
+  const wrap=document.getElementById("tickerwrap");
+  if(!al.length){ wrap.style.display="none"; return; }
+  wrap.style.display="";
+  document.getElementById("ticker").innerHTML =
+    icon("warning",18)+"<span>"+al.map(n=>
+      `<b>${esc(n.name)}</b> — ${n.alarms.map(esc).join(", ")}`)
+      .join(" &nbsp;·&nbsp; ")+"</span>";
+}
+
+/* ── map ─────────────────────────────────────────────────────────── */
+function drawMap(s){
+  setMapSource(); layout();
+  const placed=s.nodes.filter(n=>n.x!=null&&n.y!=null);
+  const by={}; placed.forEach(n=>by[n.addr]=n);
+
+  document.getElementById("links").innerHTML = layers.links ? placed.map(n=>{
+    const p=n.parent&&by[n.parent]; if(!p) return "";
+    const dim=n.status!=="ok";
+    return `<line x1="${n.x*100}%" y1="${n.y*100}%" x2="${p.x*100}%" y2="${p.y*100}%"
+      stroke="${dim?"var(--outline)":"var(--primary)"}" stroke-width="${dim?1.3:2}"
+      ${dim?'stroke-dasharray="4 4"':""} stroke-linecap="round" opacity=".8"/>`;
+  }).join("") : "";
+
+  document.querySelectorAll(".mk").forEach(e=>e.remove());
+  placed.forEach(n=>{
+    const el=document.createElement("div");
+    const cls=[`s-${n.status}`, n.alarms.length?"alarm":"",
+               (picked===n.handle||focused===n.handle)?"sel":"",
+               passesFilter(n)?"":"dim"]
+               .filter(Boolean).join(" ");
+    el.className="mk "+cls;
+    el.style.left=(n.x*100)+"%"; el.style.top=(n.y*100)+"%";
+    el.title=`${n.name} — ${n.location}`;
+    el.dataset.handle=n.handle;      /* read back by the map's hit test */
+    let val="";
+    if(layers.vals){
+      if(n.status==="lost") val=`silent ${fmtAge(n.age)}`;
+      else{
+        const env=Object.entries(n.readings).filter(([k,v])=>
+          !(s.sensors[k]||{}).health && v.valid);
+        if(env.length) val=`${env[0][1].raw} ${(s.sensors[env[0][0]]||{}).unit||""}`;
+        else if(n.delivery&&n.delivery.pct!=null) val=n.delivery.pct.toFixed(0)+"%";
+      }
+    }
+    el.innerHTML=`<span class="ring"></span><span class="nm">${esc(n.name)}</span>`
+      +(val?`<span class="rd">${esc(val)}</span>`:"");
+    pan.appendChild(el);
+  });
+  document.getElementById("maplegendnote").textContent =
+    `${placed.length} of ${s.nodes.length} placed`;
+  const empty=document.getElementById("mapempty");
+  if(!placed.length){
+    empty.style.display="";
+    empty.innerHTML="No station has map coordinates yet.<br>"
+      +"Add <code>lat</code>/<code>lon</code> to each entry in stations.json.";
+  } else empty.style.display="none";
+  if(!fitted && img.naturalWidth){ fitted=true; fitStations(); } else applyMapTransform();
+}
+
+/* ── topology ─────────────────────────────────────────────────────
+ *
+ * Drawn as the DODAG it is: depth down the page, children hanging off their
+ * parent. A table can tell you a node's hop count, but only the tree shows
+ * the SHAPE -- whether seven nodes are all hanging off the root fighting for
+ * one slot, or spread across relays. That shape is the thing this project is
+ * actually trying to influence, so it gets the picture.
+ */
+function drawTopo(s){
+  const el=document.getElementById("topo");
+  const dag=s.nodes.filter(n=>n.depth!=null);
+  if(!dag.length){
+    el.innerHTML='<p class="muted">Waiting for the root to report its tree…</p>';
+    return;
+  }
+  const lv={}; dag.forEach(n=>(lv[n.depth]=lv[n.depth]||[]).push(n));
+  const ds=Object.keys(lv).map(Number).sort((a,b)=>a-b);
+  const widest=Math.max(...ds.map(d=>lv[d].length));
+  /* PAD leaves room for the root label, which sits ABOVE its circle so it
+   does not collide with the links fanning out beneath. */
+  const W=Math.max(640, widest*180), ROW=118, PAD=74, H=PAD+ds.length*ROW;
+  const pos={};
+  ds.forEach(d=>{
+    const row=lv[d].slice().sort((a,b)=>a.handle.localeCompare(b.handle));
+    const step=Math.min(180,(W-80)/Math.max(1,row.length));
+    row.forEach((n,i)=>pos[n.addr]={x:W/2+(i-(row.length-1)/2)*step, y:PAD+d*ROW});
+  });
+
+  let links="";
+  dag.forEach(n=>{
+    const p=pos[n.addr], q=n.parent&&pos[n.parent];
+    if(!q) return;
+    const m=(p.y+q.y)/2;
+    const dead=n.status==="lost"||n.status==="stale";
+    links+=`<path d="M${q.x} ${q.y+22} C ${q.x} ${m}, ${p.x} ${m}, ${p.x} ${p.y-22}"
+      fill="none" stroke="${dead?"var(--outline)":"var(--primary)"}"
+      stroke-width="${dead?1.4:2}" ${dead?'stroke-dasharray="5 4"':""}/>`;
+  });
+
+  let nodes="";
+  dag.forEach(n=>{
+    const p=pos[n.addr], root=n.status==="root", al=n.alarms.length>0;
+    const col = root ? "var(--primary)"
+              : n.status==="lost"  ? "var(--error)"
+              : n.status==="stale" ? "var(--warning)"
+              : al ? "var(--error)" : "var(--success)";
+    const r=root?24:20;
+    const lq=n.link||{}, dl=n.delivery||{};
+    /* One metric under each node: the one that would make you look closer. */
+    const metric = n.status==="lost" ? `silent ${fmtAge(n.age)}`
+      : lq.etx!=null ? `ETX ${lq.etx.toFixed(2)}`
+      : dl.pct!=null ? `${dl.pct.toFixed(0)}%` : "";
+    nodes+=`<g style="cursor:pointer" onclick="focusNode('${n.handle}')">
+      ${al?`<circle cx="${p.x}" cy="${p.y}" r="${r+5}" fill="none"
+        stroke="var(--error)" stroke-width="1.4" opacity=".5"/>`:""}
+      <circle cx="${p.x}" cy="${p.y}" r="${r}" fill="var(--surface-lowest)"
+        stroke="${col}" stroke-width="2.2"
+        ${n.ghost?'stroke-dasharray="4 3" opacity=".6"':""}/>
+      ${n.led?`<circle cx="${p.x+r-3}" cy="${p.y-r+3}" r="5" fill="var(--warning)"
+        stroke="var(--surface-lowest)" stroke-width="1.5"/>`:""}
+      <text x="${p.x}" y="${p.y+4}" text-anchor="middle" font-family="DM Mono"
+        font-size="12" fill="var(--on-surface)">${n.handle}</text>
+      <text x="${p.x}" y="${root ? p.y-r-10 : p.y+r+15}" text-anchor="middle"
+        font-family="DM Sans" font-size="12" font-weight="600"
+        fill="var(--on-surface)">${esc(n.name)}</text>
+      ${root ? "" : `<text x="${p.x}" y="${p.y+r+29}" text-anchor="middle"
+        font-family="DM Mono" font-size="10.5"
+        fill="var(--on-surface-variant)">${esc(metric)}</text>`}</g>`;
+  });
+
+  const ghosts=dag.filter(n=>n.ghost).length;
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H+30}" preserveAspectRatio="xMidYMin meet"
+      style="width:100%;height:auto">
+    <line x1="14" y1="24" x2="${W-14}" y2="24" stroke="var(--primary)"
+      stroke-width="1.2" stroke-dasharray="4 6" opacity=".5"/>
+    <text x="18" y="18" font-family="Hanken Grotesk" font-size="10"
+      font-weight="600" letter-spacing="1.2" fill="var(--on-surface-variant)">SURFACE</text>
+    ${links}${nodes}</svg>
+    <p class="body-sm muted" style="margin:10px 0 0">${dag.length} in tree ·
+      max ${s.max_depth} hop${s.max_depth===1?"":"s"}${
+      ghosts?` · ${ghosts} stale route${ghosts>1?"s":""}, dashed — RPL has not expired them yet`:""}${
+      ds.length===2&&lv[1].length>=5
+        ? ` · every station is a direct child of the root, so they all contend for its one receive slot`
+        : ""}</p>`;
+}
+
+/* The same tree as numbers, for when you want to compare rather than see. */
+function drawTopoTable(s){
+  const rows=s.nodes.slice().sort((a,b)=>
+    (a.depth??99)-(b.depth??99)||a.handle.localeCompare(b.handle));
+  const byAddr={}; s.nodes.forEach(n=>byAddr[n.addr]=n);
+  document.getElementById("topo").innerHTML = rows.length ?
+   `<table class="tbl"><thead><tr><th>Hop</th><th>Station</th><th>Routes via</th>
+     <th>Status</th><th>PDR</th><th>ETX</th><th>Queue</th><th>Last heard</th></tr></thead>
+    <tbody>${rows.map(n=>{
+      const p=n.parent&&byAddr[n.parent];
+      const [pc,pt]=statusPill(n.status);
+      const dl=n.delivery||{}, lq=n.link||{};
+      const q=n.readings.queue;
+      return `<tr onclick="focusNode('${n.handle}')" style="cursor:pointer">
+        <td class="num">${n.depth??"–"}</td>
+        <td><b>${esc(n.name)}</b> <span class="tagid">${n.handle}</span></td>
+        <td>${n.status==="root"?'<span class="muted">—</span>'
+             :esc(p?p.name:(n.parent?n.parent.split(":").pop():"none"))}</td>
+        <td><span class="pill ${pc}"><span class="dot"></span>${pt}</span></td>
+        <td class="num">${dl.pct!=null?dl.pct.toFixed(0)+"%":"–"}</td>
+        <td class="num">${lq.etx!=null?lq.etx.toFixed(2):"–"}</td>
+        <td class="num">${q&&q.valid?q.raw+"/"+(s.queue_capacity||16):"–"}</td>
+        <td class="num">${n.age==null?"never":fmtAge(n.age)}</td></tr>`;
+    }).join("")}</tbody></table>`
+   : '<p class="muted">No nodes in the DODAG yet.</p>';
+}
+
+/* ── station dock ────────────────────────────────────────────────── */
+function dock(s){
+  const withSensors=s.nodes.filter(n=>Object.keys(n.readings)
+    .some(k=>!(s.sensors[k]||{}).health));
+  const shown=withSensors.filter(passesFilter);
+  document.getElementById("st-note").textContent =
+    `${withSensors.length} of ${s.nodes.length} stations carry environmental sensors`
+    + (filter!=="all" ? ` · filtered to ${filter}` : "");
+  document.getElementById("dock").innerHTML = shown.length ? shown.map(n=>{
+    const rows=Object.entries(n.readings)
+      .filter(([k])=>!(s.sensors[k]||{}).health).map(([k,r])=>{
+      const sp=s.sensors[k]||{}, bad=n.alarms.some(a=>a.startsWith(sp.label));
+      if(!r.valid) return `<div class="rd-row flt"><span class="k">${sp.label||k}</span>
+        <span class="v">FAULT</span></div>`;
+      const rate=n.rates&&n.rates[k]!=null
+        ? `<span class="u">· ${n.rates[k]} ${sp.rate_unit||"/min"}</span>`:"";
+      return `<div class="rd-row ${bad?"bad":""}"><span class="k">${sp.label||k}</span>
+        ${spark(n.trend[k])}<span class="v">${esc(r.raw)}</span>
+        <span class="u">${esc(sp.unit||"")}</span>${rate}</div>`;
+    }).join("");
+    const [pc,pt]=statusPill(n.status);
+    const dl=n.delivery||{}, lq=n.link||{};
+    const sup=n.readings.supply;
+    return `<article class="st ${n.alarms.length?"alarm":""}"
+        onclick="focusNode('${n.handle}')">
+      <header><div style="flex:1"><h3>${esc(n.name)}</h3>
+        <p>${esc(n.location)} · <span class="tagid">${n.handle}</span></p></div>
+        <span class="pill ${pc}"><span class="dot"></span>${pt}</span></header>
+      <div class="rds">${rows}</div>
+      ${n.alarms.length?`<div class="alarmline">${n.alarms.map(esc).join(" · ")}</div>`:""}
+      <div class="foot">
+        <span>Hop <b>${n.depth??"–"}</b></span>
+        <span>Seen <b>${fmtAge(n.age)}</b></span>
+        <span>PDR <b>${dl.pct!=null?dl.pct.toFixed(0)+"%":"–"}</b></span>
+        ${sup&&sup.valid?`<span>Supply <b>${(+sup.raw/1000).toFixed(2)}V</b></span>`:""}
+        ${lq.etx!=null?`<span>ETX <b>${lq.etx.toFixed(2)}</b></span>`:""}
+        ${n.tx_fail?`<span style="color:var(--warning)">Tx fail <b>${n.tx_fail}</b></span>`:""}
+      </div></article>`;
+  }).join("") : '<p class="muted">No stations are reporting sensor readings.</p>';
+}
+
+/* ── remote control ──────────────────────────────────────────────
+ *
+ * Both actuators a station has, in the panel named after them: the lamp and
+ * the reporting rate. The rate used to live only in the node inspector, which
+ * meant finding it required knowing to click a station first -- a control you
+ * have to hunt for is a control nobody uses.
+ */
+function controls(s){
+  const cl=s.nodes.filter(n=>n.status!=="root");
+  const rates=[15,30,60,300,900];
+  document.getElementById("ctl").innerHTML = cl.length ? cl.map(n=>{
+    const q=n.readings.queue;
+    const cap=s.queue_capacity||16;
+    const busy=q&&q.valid&&+q.raw>=cap*0.6;
+    return `
+    <div class="ctlrow">
+      <span class="lamp ${n.led?"on":""}"></span>
+      <span class="who"><b>${esc(n.name)}</b>
+        <span>${esc(n.location)} · ${n.handle} ·
+        ${n.led===null?"lamp state unknown":n.led?"lamp on":"lamp off"}</span></span>
+      <div class="btnrow">
+        <button class="btn btn-sm ${n.led?"btn-primary":"btn-outline"}"
+          onclick="cmd('${n.handle}','on')">On</button>
+        <button class="btn btn-sm btn-outline" onclick="cmd('${n.handle}','off')">Off</button>
+        <button class="btn btn-sm btn-outline" onclick="cmd('${n.handle}','toggle')">Toggle</button>
+      </div>
+      <div class="ratebox">
+        <span class="ratelab">Reports every${
+          n.want_rate!=null&&n.rate!=null&&n.want_rate!==n.rate
+          ? ` <b style="color:var(--warning)">→ ${n.want_rate}s pending</b>` : ""}</span>
+        <div class="seg">
+          ${rates.map(v=>`<button class="${n.rate===v?"on":""}"
+            onclick="setRate('${n.handle}',${v})"
+            title="Report every ${v} seconds">${v<60?v+"s":(v/60)+"m"}</button>`).join("")}
+        </div>
+        ${busy?`<span class="ratewarn">queue ${q.raw}/${cap} — slow it down</span>`:""}
+      </div>
+    </div>`;}).join("") : '<p class="muted">No stations yet.</p>';
+}
+
+/* ── console + events ────────────────────────────────────────────── */
+function consoleLog(s){
+  const el=document.getElementById("raw");
+  const stick = el.scrollTop+el.clientHeight >= el.scrollHeight-24;
+  el.textContent = s.raw.map(r=>r.line).join("\n");
+  if(stick) el.scrollTop = el.scrollHeight;
+}
+function events(s){
+  const ev=s.events.slice(0,60);
+  document.getElementById("evt-note").textContent=`${ev.length} recent`;
+  document.getElementById("events").innerHTML = ev.length ? ev.map(e=>
+    `<div class="evt ${esc(e.kind)}"><time>${clockOf(e.ts)}</time>
+     <span>${esc(e.detail)}</span></div>`).join("")
+    : '<p class="muted">Nothing logged yet.</p>';
+}
+
+
+/* ── map quick inspector ──────────────────────────────────────────
+ *
+ * The few things you want the moment you click a pin: is it alarming, how
+ * good is its radio link, and where does its traffic go. Everything else --
+ * every sensor, the control strip, the event history -- is deliberately NOT
+ * here. Clicking a pin is a glance, not an investigation, and the panel has
+ * to stay short enough to read beside the map without scrolling.
+ */
+function pickNode(h){
+  picked = (picked===h) ? null : h;
+  if(LAST) render(LAST);
+}
+function openPickedDetails(){ if(picked) focusNode(picked); }
+
+function drawQI(s){
+  const el=document.getElementById("qi");
+  if(!el) return;
+  const n = picked ? s.nodes.find(x=>x.handle===picked) : null;
+  if(!n){
+    picked=null;
+    el.innerHTML=`<div class="qi-idle">${icon("sensors",20)}
+      <p style="margin-top:8px">Select a station on the map to inspect it.</p>
+      <p style="margin-top:10px;opacity:.85">Its alarms, link quality and route
+      appear here. The full record — every sensor, its controls and its
+      history — opens from this panel.</p></div>`;
+    return;
+  }
+  const [pc,pt]=statusPill(n.status);
+  const lq=n.link;
+  const role = !lq ? null : lq.score>=70?"ok":lq.score>=40?"warn":"err";
+  const col  = role==="ok"?"var(--success)":role==="warn"?"var(--warning)":"var(--error)";
+  const parent = n.parent
+    ? `${esc((s.nodes.find(x=>x.addr===n.parent)||{}).name||"?")} (${esc(n.parent.split(":").pop())})`
+    : (n.status==="root" ? "— (this is the root)" : "no parent");
+  const pdr = n.delivery&&n.delivery.pct!=null ? n.delivery.pct.toFixed(0)+"%" : "—";
+  const sup = n.readings.supply&&n.readings.supply.valid ? n.readings.supply.raw : null;
+
+  el.innerHTML=`
+    <div class="qi-head">
+      <div>
+        <h3>${esc(n.name)}
+          ${n.alarms.length
+            ? '<span class="pill p-err" style="vertical-align:3px">ALARM</span>'
+            : `<span class="pill ${pc}" style="vertical-align:3px">${pt}</span>`}</h3>
+        <div class="qi-sub">${esc(n.location)} · ${n.handle}</div>
+      </div>
+      <span class="qi-seen">${n.age==null?"never":fmtAge(n.age)+" ago"}</span>
+    </div>
+
+    ${n.alarms.length?`<div class="qi-alarms"><b>Active alarms</b>
+      <ul>${n.alarms.map(a=>`<li>${esc(a)}</li>`).join("")}</ul></div>`:""}
+
+    ${lq?`<div>
+      <div class="qi-lqtop"><span>Link quality</span>
+        <em style="color:${col}">${lq.score.toFixed(1)} / 100 · ${esc(lq.label)}</em></div>
+      <div class="qi-bar"><i style="width:${Math.max(2,Math.min(100,lq.score))}%;background:${col}"></i></div>
+      <div class="qi-trio">
+        <div><span>ETX</span><b>${lq.etx!=null?(+lq.etx).toFixed(2):"—"}</b></div>
+        <div><span>PDR</span><b>${pdr}</b></div>
+        <div><span>RSSI</span><b>${lq.rssi!=null?lq.rssi+" dBm":"—"}</b></div>
+      </div></div>`
+    :`<div class="qi-idle">${n.status==="root"
+        ? "This is the root. It has no uplink of its own to measure."
+        : "No ETX or RSSI reported yet."}</div>`}
+
+    <div class="qi-rule">
+      <div class="qi-kv"><span>Routes via</span><b style="color:var(--primary)">${parent}</b></div>
+      <div class="qi-kv"><span>Hops from surface</span><b>${n.depth??"—"}</b></div>
+      ${sup!=null?`<div class="qi-kv"><span>Supply voltage</span><b>${esc(sup)} mV</b></div>`:""}
+      ${n.rate!=null?`<div class="qi-kv"><span>Reports every</span><b>${n.rate} s</b></div>`:""}
+    </div>
+
+    <div class="qi-foot">
+      <button class="btn btn-primary" onclick="openPickedDetails()">
+        ${icon("open_in_new",18)} Open station details</button>
+    </div>`;
+}
+
+/* ── node inspector ──────────────────────────────────────────────── */
+function focusNode(h){
+  focused = (focused===h) ? null : h;
+  const dr=document.getElementById("drawer"), sm=document.getElementById("scrim");
+  dr.classList.toggle("open",!!focused); sm.classList.toggle("on",!!focused);
+  if(LAST) render(LAST);
+}
+function closeDrawer(){
+  focused=null;
+  document.getElementById("drawer").classList.remove("open");
+  document.getElementById("scrim").classList.remove("on");
+  if(LAST) render(LAST);
+}
+function deliveryNote(d){
+  if(!d||d.pct==null) return "not enough datagrams to measure yet";
+  const span=d.span!=null?fmtAge(d.span):"—";
+  return d.basis==="window"
+    ? `over the last ${span} — ${d.received} of ${d.expected} datagrams`
+    : `over this node's whole history — ${d.received} of ${d.expected} datagrams`;
+}
+function rateWarning(n,s){
+  const q=n.readings&&n.readings.queue&&n.readings.queue.valid?+n.readings.queue.raw:null;
+  const cap=(s&&s.queue_capacity)||16;
+  if(q==null||q<cap*.6) return "";
+  return `<div class="kvnote" style="color:var(--warning)">Transmit queue is
+    ${q} of ${cap} slots${n.rate!=null?` at ${n.rate}s`:""}. Near the top of the
+    pool a node stops being able to enqueue at all — including its own beacons —
+    and goes silent until reset.</div>`;
+}
+function linkBlock(n,s){
+  const lq=n.link;
+  if(!lq) return `<div class="dw-s"><h4>Link quality</h4><div class="kvnote">${
+    n.status==="root" ? "This is the root. It has no parent, so there is no uplink to measure."
+                      : "No RSSI or ETX reported yet."}</div></div>`;
+  const role=lq.score>=70?"ok":lq.score>=40?"warn":"err";
+  const col=role==="ok"?"var(--success)":role==="warn"?"var(--warning)":"var(--error)";
+  const parent=n.parent
+    ? (s.nodes.find(x=>x.addr===n.parent)||{}).name || n.parent.split(":").pop()
+    : "its parent";
+  const dl=n.delivery||{};
+  return `<div class="dw-s"><h4>Link quality</h4>
+    <div class="kvnote">Connection to <b style="color:var(--on-surface)">${esc(parent)}</b></div>
+    <div class="row" style="justify-content:space-between">
+      <span class="title-md" style="color:${col}">${lq.label}</span>
+      <span class="mono-md muted">${lq.score}/100</span></div>
+    <div class="lqbar"><i style="width:${lq.score}%;background:${col}"></i></div>
+    <div class="kv"><span class="k">ETX</span><span class="v">${
+      lq.etx!=null?lq.etx.toFixed(2):"—"}</span></div>
+    <div class="kv"><span class="k">PDR</span><span class="v">${
+      dl.pct!=null?dl.pct.toFixed(0)+"%":"—"}</span></div>
+    <div class="kv"><span class="k">RSSI</span><span class="v">${
+      lq.rssi!=null?lq.rssi+" dBm":"—"}</span></div>
+    ${lq.retry!=null?`<div class="kv"><span class="k">TX retries</span>
+      <span class="v">${lq.retry.toFixed(2)}×</span></div>`:""}
+    <div class="kvnote">Scored from ETX first — it measures delivery rather than
+      correlating with it.</div></div>`;
+}
+function renderDrawer(s){
+  if(!focused) return;
+  const n=s.nodes.find(x=>x.handle===focused);
+  if(!n){ document.getElementById("dw-body").innerHTML=
+    '<div class="dw-s muted">This station is no longer in the network.</div>'; return; }
+  const [pc,pt]=statusPill(n.status);
+  document.getElementById("dw-title").textContent=n.name;
+  document.getElementById("dw-sub").innerHTML=
+    `${esc(n.location)} · <span class="tagid">${n.handle}</span>
+     <span class="pill ${pc}" style="margin-left:4px"><span class="dot"></span>${pt}</span>`;
+
+  const isH=k=>(s.sensors[k]||{}).health;
+  const kvRow=([k,r])=>{
+    const sp=s.sensors[k]||{};
+    if(!r.valid) return `<div class="kv"><span class="k">${sp.label||k}</span>
+      <span class="v" style="color:var(--warning)">${sp.health?"UNAVAILABLE":"FAULT"}</span></div>`;
+    const bad=n.alarms.some(a=>a.startsWith(sp.label));
+    const rate=n.rates&&n.rates[k]!=null?` <span class="muted">(${n.rates[k]} ${
+      sp.rate_unit||"/min"})</span>`:"";
+    return `<div class="kv"><span class="k">${sp.label||k}</span>
+      <span class="v" ${bad?'style="color:var(--error)"':""}>${esc(r.raw)}
+      <span class="muted">${esc(sp.unit||"")}</span>${rate}${spark(n.trend[k])}</span></div>`;
+  };
+  const ent=Object.entries(n.readings);
+  const sensors=ent.filter(([k])=>!isH(k)).map(kvRow).join("")
+    || '<div class="kvnote">no sensors on this station</div>';
+  const health=ent.filter(([k])=>isH(k)).map(kvRow).join("");
+  const ss=n.sensor_state||{state:"none",text:""};
+  const nb={ok:"nb-ok",none:"nb-info",offline:"nb-err",fault:"nb-warn",
+            stale:"nb-warn",intermittent:"nb-warn"}[ss.state]||"nb-info";
+  const evs=s.events.filter(e=>e.detail.includes(n.handle)).slice(0,8);
+  const rates=[15,30,60,300,900];
+
+  document.getElementById("dw-body").innerHTML=`
+    ${n.alarms.length?`<div class="dw-s"><h4>Active alarm</h4>
+      <div class="note-box nb-err">${n.alarms.map(esc).join("<br>")}
+      <div style="opacity:.8;margin-top:3px">last seen ${
+        n.alarm_age<5?"just now":fmtAge(n.alarm_age)+" ago"}</div></div></div>`:""}
+
+    ${linkBlock(n,s)}
+
+    <div class="dw-s"><h4>Readings</h4>
+      <div class="note-box ${nb}">${esc(ss.text||"")}</div>
+      ${(n.never_fired||[]).map(([k,c,hrs])=>`<div class="note-box nb-info">
+        ${(s.sensors[k]||{}).label||k}: no event in ${c} report${c===1?"":"s"}${
+          hrs>=1?` over ${hrs.toFixed(1)}h`:""}. An unwired pin reads zero too,
+        so this is unconfirmed rather than quiet — tap the sensor to prove the
+        wiring.</div>`).join("")}
+      ${sensors}</div>
+
+    ${health?`<div class="dw-s"><h4>Node health</h4>${health}</div>`:""}
+
+    <div class="dw-s"><h4>Network</h4>
+      <div class="kv"><span class="k">Hops from surface</span><span class="v">${n.depth??"—"}</span></div>
+      <div class="kv"><span class="k">Routes via</span><span class="v">${
+        n.parent?esc((s.nodes.find(x=>x.addr===n.parent)||{}).name
+          ||n.parent.split(":").pop()):(n.status==="root"?"— (root)":"none")}</span></div>
+      <div class="kv"><span class="k">Last heard</span><span class="v">${
+        n.age==null?"never":fmtAge(n.age)+" ago"}</span></div>
+      <div class="kv"><span class="k">Delivery ratio</span><span class="v">${
+        n.delivery&&n.delivery.pct!=null?n.delivery.pct.toFixed(1)+"%":"—"}</span></div>
+      <div class="kvnote">${esc(deliveryNote(n.delivery))}</div>
+      <div class="kv"><span class="k">Datagrams received</span><span class="v">${n.seq_count}</span></div>
+      <div class="kv"><span class="k">Failed transmissions</span><span class="v">${n.tx_fail}</span></div>
+      <div class="kv"><span class="k">Duplicates</span><span class="v">${n.dups}</span></div></div>
+
+    <div class="dw-s"><h4>Identity</h4>
+      <div class="kv"><span class="k">Address</span><span class="v mono-sm">${esc(n.addr)}</span></div>
+      <div class="kv"><span class="k">Zone</span><span class="v">${esc(n.zone)}</span></div></div>
+
+    ${n.status==="root"?`<div class="dw-s"><h4>Control</h4>
+      <div class="kvnote">The root issues commands; it does not receive them.</div></div>`
+    :`<div class="dw-s"><h4>Control</h4>
+      <div class="kv"><span class="k">Lamp</span><span class="v">${
+        n.led===null?"unknown":n.led?"ON":"OFF"}</span></div>
+      <div class="btnrow" style="margin:6px 0 12px">
+        <button class="btn btn-sm ${n.led?"btn-primary":"btn-outline"}"
+          onclick="cmd('${n.handle}','on')">Light on</button>
+        <button class="btn btn-sm btn-outline" onclick="cmd('${n.handle}','off')">Off</button>
+        <button class="btn btn-sm btn-outline" onclick="cmd('${n.handle}','toggle')">Toggle</button>
+      </div>
+      <div class="kv"><span class="k">Reports every</span><span class="v">${
+        n.rate!=null?n.rate+" s":"—"}</span></div>
+      ${n.want_rate!=null&&n.rate!=null&&n.want_rate!==n.rate
+        ?`<div class="kvnote" style="color:var(--warning)">asked for ${n.want_rate}s —
+           waiting for the node to confirm</div>`:""}
+      <div class="seg" style="margin:6px 0 4px;width:100%">
+        ${rates.map(v=>`<button class="${n.rate===v?"on":""}" style="flex:1"
+          onclick="setRate('${n.handle}',${v})">${v<60?v+"s":(v/60)+"m"}</button>`).join("")}
+      </div>
+      ${rateWarning(n,s)}
+      <div class="kvnote">Takes effect immediately, no reflashing. The node
+        re-states its interval every cycle, so if it reboots the console
+        notices and re-applies this.</div></div>`}
+
+    <div class="dw-s"><h4>Recent events</h4>
+      ${evs.length?evs.map(e=>`<div class="evt"><time>${clockOf(e.ts)}</time>
+        <span>${esc(e.detail)}</span></div>`).join("")
+       :'<div class="kvnote">none</div>'}</div>
+
+    <a class="diagbtn" href="diagnostics.html?node=${n.handle}">
+      ${icon("open_in_new",16)} View node diagnostics</a>`;
+}
+
+/* ── commands ────────────────────────────────────────────────────── */
+async function cmd(h,action){
+  try{ await staticRefuse(); }
+  catch(e){}
+  tick();
+}
+async function setRate(h,secs){
+  try{
+    const r=await staticRefuse();
+    const j=await r.json();
+    if(!r.ok) alert(j.error||"could not set the rate");
+  }catch(e){ alert("console is not reachable"); }
+  tick();
+}
+async function sendRaw(){
+  const i=document.getElementById("cmdin");
+  const c=i.value.trim(); if(!c) return;
+  i.value="";
+  try{ await staticRefuse(); }catch(e){}
+  setTimeout(tick,400);
+}
+async function refreshTopo(){
+  try{ await staticRefuse(); }catch(e){}
+  setTimeout(tick,600);
+}
+
+/* ── render + poll ───────────────────────────────────────────────── */
+function render(s){
+  LAST=s;
+  kpis(s); ticker(s);
+  if(view==="map") drawMap(s);
+  else if(view==="table") drawTopoTable(s);
+  else drawTopo(s);
+  drawQI(s);
+  dock(s); controls(s); consoleLog(s); events(s); renderDrawer(s);
+  const pill=document.getElementById("linkpill");
+  const ok=s.serial_ok;
+  pill.className="pill "+(ok?"p-ok":"p-err");
+  pill.innerHTML=`<span class="dot"></span>${ok?"Root link online":"Root link down"}`;
+  document.getElementById("clock").textContent=clockOf(s.now);
+}
+async function tick(){
+  try{ render(await (await fetch("api/state.json")).json()); }
+  catch(e){
+    const pill=document.getElementById("linkpill");
+    pill.className="pill p-err";
+    pill.innerHTML='<span class="dot"></span>Console offline';
+  }
+}
+document.getElementById("brandglyph").innerHTML=icon("sensors",17);
+document.querySelectorAll(".mapfloat .btn-icon")[0].innerHTML=icon("add",17);
+document.querySelectorAll(".mapfloat .btn-icon")[1].innerHTML=icon("remove",17);
+document.querySelector(".dw-head .btn-icon").innerHTML=icon("close",17);
+document.querySelectorAll(".tabs a").forEach(a=>{ if(a.getAttribute("href").startsWith("#"))
+  a.onclick=()=>{document.querySelectorAll(".tabs a").forEach(x=>
+    {if(x.getAttribute("href").startsWith("#"))x.classList.remove("on")});a.classList.add("on")};});
+setMapSource();
+setView(view);
+/* ?node=<handle> opens that station's panel, so a station can be bookmarked
+   or linked to from a report. */
+const _deep=new URLSearchParams(location.search).get("node");
+/* A shared link lands on the quick inspector, not the drawer: the point of
+   sending someone a station is usually "look where this is", and the drawer
+   would cover the map that answers it. ?node=xxxx&details=1 opens the full
+   record for when that IS the point. */
+if(_deep) setTimeout(()=>{
+  if(new URLSearchParams(location.search).get("details")) focusNode(_deep);
+  else if(view==="map") pickNode(_deep);
+  else focusNode(_deep);
+}, 600);
+tick(); setInterval(tick,2000);
+</script>
+</html>
+
+<script>
+/* Static snapshot: there is no console behind this page. */
+const STATIC_SNAPSHOT = true;
+async function staticRefuse(){
+  alert("This is a demonstration of the console.\n\nThe controls are disabled here. On the real system this button changes the the lamp or the reporting rate of a node over the mesh.");
+  throw new Error("static snapshot");
+}
+addEventListener("DOMContentLoaded",()=>{
+  const b=document.createElement("div");
+  b.textContent="Demonstration — a working model of the console, running on recorded data. Controls are disabled.";
+  b.style.cssText="position:sticky;top:0;z-index:99;padding:6px 14px;font:500 12px/1.5 "
+    +"system-ui,sans-serif;text-align:center;background:#f6c98f;color:#3a2a14";
+  document.body.prepend(b);
+});
+</script>
