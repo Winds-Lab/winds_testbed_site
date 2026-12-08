@@ -83,6 +83,7 @@
  * the full-height drawer stays for the deep read, reached from this panel's
  * own button or from a Station readings card.
  */
+.tbl .rdg{font-family:"DM Mono";font-size:12px;white-space:nowrap}
 .mapwrap{display:flex;align-items:stretch}
 .mapwrap #mapview{flex:1;min-width:0}
 #qi{width:336px;flex:0 0 336px;border-left:1px solid var(--outline-variant);
@@ -740,13 +741,34 @@ function drawTopo(s){
 }
 
 /* The same tree as numbers, for when you want to compare rather than see. */
+/* The sensor readings, compressed to one table cell.
+ *
+ * Only the environmental sensors -- the health metrics have their own
+ * columns, and repeating them here would push the actual measurements off
+ * the right of the screen. A sensor that is wired but not answering shows
+ * FAULT rather than being silently omitted: a missing reading and a broken
+ * one look identical in a blank cell, and they mean very different things. */
+function readingsCell(n,s){
+  const env=Object.entries(n.readings).filter(([k])=>!(s.sensors[k]||{}).health);
+  if(!env.length) return '<span class="muted">no sensors</span>';
+  return env.map(([k,r])=>{
+    const sp=s.sensors[k]||{};
+    if(!r.valid) return `<span style="color:var(--warning)" title="${esc(sp.label||k)}"
+      >${esc(sp.label||k)} FAULT</span>`;
+    const bad=n.alarms.some(a=>a.startsWith(sp.label));
+    return `<span ${bad?'style="color:var(--error)"':""} title="${esc(sp.label||k)}"
+      >${esc(r.raw)}<span class="muted"> ${esc(sp.unit||"")}</span></span>`;
+  }).join('<span class="muted"> · </span>');
+}
+
 function drawTopoTable(s){
   const rows=s.nodes.slice().sort((a,b)=>
     (a.depth??99)-(b.depth??99)||a.handle.localeCompare(b.handle));
   const byAddr={}; s.nodes.forEach(n=>byAddr[n.addr]=n);
   document.getElementById("topo").innerHTML = rows.length ?
-   `<table class="tbl"><thead><tr><th>Hop</th><th>Station</th><th>Routes via</th>
-     <th>Status</th><th>PDR</th><th>ETX</th><th>Queue</th><th>Last heard</th></tr></thead>
+   `<table class="tbl"><thead><tr><th>Hop</th><th>Station</th><th>Readings</th>
+     <th>Routes via</th><th>Status</th><th>PDR</th><th>ETX</th><th>Queue</th>
+     <th>Last heard</th></tr></thead>
     <tbody>${rows.map(n=>{
       const p=n.parent&&byAddr[n.parent];
       const [pc,pt]=statusPill(n.status);
@@ -755,6 +777,7 @@ function drawTopoTable(s){
       return `<tr onclick="focusNode('${n.handle}')" style="cursor:pointer">
         <td class="num">${n.depth??"–"}</td>
         <td><b>${esc(n.name)}</b> <span class="tagid">${n.handle}</span></td>
+        <td class="rdg">${readingsCell(n,s)}</td>
         <td>${n.status==="root"?'<span class="muted">—</span>'
              :esc(p?p.name:(n.parent?n.parent.split(":").pop():"none"))}</td>
         <td><span class="pill ${pc}"><span class="dot"></span>${pt}</span></td>
